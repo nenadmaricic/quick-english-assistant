@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
+<title>Quick English Assistant</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body>
+<header>
+  <div class="logo">@icon(languages)</div>
+  <strong>Quick English</strong>
+  <div class="space"></div>
+  <kbd id="shortcut"></kbd>
+  <button class="icon" id="preferences" aria-label="Settings" title="Settings">@icon(settings)</button>
+  <button class="icon" id="close" aria-label="Close" title="Close (Esc)">@icon(x)</button>
+</header>
+<main>
+  <div class="row tools">
+    <label class="select">@icon(sparkles)<select id="action" aria-label="Action"></select>@icon(chevron-down)</label>
+    <button id="model"><span id="modelName">Choose model</span><kbd id="pickerKey"></kbd>@icon(chevrons-up-down)</button>
+  </div>
+  <div class="row route"><span id="destination">Choose where to process your text</span><button class="link" id="usage" hidden>Manage usage @icon(arrow-up-right)</button><button class="link" id="setup" hidden>Connect a provider @icon(arrow-right)</button><button class="link" id="favorite" hidden>@icon(star) Make default</button></div>
+  <section class="panel original">
+    <div class="row label"><strong>Original</strong><span id="source"></span><div class="space"></div><span id="count">0 / 20,000</span></div>
+    <textarea id="original" maxlength="20000" aria-label="Original" placeholder="Type or paste a message in Serbian…"></textarea>
+  </section>
+  <section class="panel result">
+    <div class="row label"><strong id="resultTitle">English</strong><span id="attribution"></span><div class="space"></div>
+      <button id="previous" class="link" hidden>@icon(history) Previous result</button>
+      <button id="restore" class="link" title="Restore original in editor">@icon(rotate-ccw) Restore original</button>
+    </div>
+    <textarea id="draft" aria-label="Editable result" placeholder="Your translation will appear here." maxlength="60000"></textarea>
+    <div class="row"><span id="status" role="status"></span><div class="space"></div><button id="run" class="primary"><span>Translate</span>@icon(corner-down-left)</button></div>
+  </section>
+  <footer class="row">
+    <button id="cancel" class="plain">Cancel <kbd>Esc</kbd></button>
+    <div class="space"></div>
+    <button id="copy">@icon(copy) Copy</button>
+    <button id="replace" class="ink">@icon(arrow-right-left) Replace</button>
+  </footer>
+</main>
+<dialog id="picker">
+  <div class="row search">@icon(search)<input id="filter" placeholder="Search models or providers" aria-label="Search models"><button class="icon" id="refresh" title="Refresh models" aria-label="Refresh models">@icon(refresh-cw)</button></div>
+  <div id="choices"></div>
+  <div class="row bottom"><button class="link" id="configure">@icon(sliders-horizontal) Manage providers</button><div class="space"></div><kbd>↑ ↓</kbd><kbd>Enter</kbd></div>
+</dialog>
+<dialog id="settings">
+  <div class="row heading"><h2>Settings</h2><div class="space"></div><button class="icon" id="dismiss" aria-label="Close settings">@icon(x)</button></div>
+  <div class="scroll">
+    <h3>Connections</h3>
+    <div class="card">
+      <div class="row"><strong>ChatGPT</strong><span id="account"></span><div class="space"></div><button id="login">Continue with ChatGPT</button></div>
+      <p>Use an eligible plan for translations. Requests count toward your limits.</p>
+      <div class="row"><button class="link" id="newAccount" hidden>Use a different account</button><button class="link" id="usageSettings">Manage usage @icon(arrow-up-right)</button><button class="link" id="logout" hidden>Sign out</button></div>
+    </div>
+    <div class="card">
+      <label class="row"><strong>Claude Code</strong><div class="space"></div><input type="checkbox" id="claude"> Enable</label>
+      <p>Uses the installed CLI and its signed-in Claude plan. Check your usage and billing settings first.</p>
+      <input id="alias" placeholder="Additional Claude model ID (optional)" aria-label="Additional Claude model ID">
+    </div>
+    <div class="card"><strong>Ollama</strong><p id="local"></p><p>To keep text on device, disable Ollama cloud features and use locally installed models.</p></div>
+    <details class="card"><summary>API keys · separate billing</summary>
+      <p>Keys are saved immediately using OS encryption. Check provider pricing before using these connections.</p>
+      <div id="keys"></div>
+    </details>
+    <h3>Editor</h3>
+    <div class="card">
+      <label>Global shortcut<input id="hotkey" placeholder="Control+Shift+E"></label>
+      <div class="row"><span id="defaultName"></span><div class="space"></div><button class="link" id="unset">Clear default</button></div>
+      <label class="row"><input type="checkbox" id="auto"> Run on shortcut with my saved default</label>
+      <p>When enabled, a shortcut immediately sends the selected text to that provider.</p>
+      <button class="link" id="access">Request macOS Accessibility access @icon(arrow-up-right)</button>
+    </div>
+    <div class="card"><label>Custom prompts<textarea id="custom" placeholder="Code review = Rewrite as a friendly review comment in English."></textarea></label><p>One name = instruction per line.</p></div>
+  </div>
+  <div class="row bottom"><span id="feedback" role="status"></span><div class="space"></div><button id="save" class="primary">Save settings</button></div>
+</dialog>
+<script src="editor.js"></script>
+</body>
+</html>

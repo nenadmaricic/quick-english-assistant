@@ -1,0 +1,465 @@
+import { type Api, type Capture, type Catalog, type Model, customActions, labels, modelKey } from '../shared'
+const api = (window as Window & typeof globalThis & { assistant: Api }).assistant
+const $ = <T extends HTMLElement = HTMLButtonElement>(id: string) => document.getElementById(id) as T
+const input = (id: string) => $<HTMLInputElement>(id)
+const original = $<HTMLTextAreaElement>('original'),
+  draft = $<HTMLTextAreaElement>('draft')
+const action = $<HTMLSelectElement>('action'),
+  picker = $<HTMLDialogElement>('picker'),
+  settings = $<HTMLDialogElement>('settings')
+const modifier = api.mac ? '⌘' : 'Ctrl+'
+$('pickerKey').textContent = modifier + 'K'
+$('run').title = modifier + 'Enter'
+$('access').hidden = !api.mac
+let cat: Catalog,
+  capture: Capture = { text: '', source: '' },
+  key = '',
+  session = 0,
+  active = '',
+  signing = false
+let clearDefault = false,
+  cursor = 0,
+  list: Model[] = []
+type Draft = { text: string; by: string }
+let last: Draft | undefined, pending: Draft | undefined
+function report(message = '', error = false) {
+  const target = $(settings.open ? 'feedback' : 'status')
+  target.textContent = message
+  target.classList.toggle('error', error)
+}
+function failure(e: unknown) {
+  report((e as Error).message.replace(/^Error: /, ''), true)
+}
+function click(id: string, fn: () => unknown) {
+  $(id).onclick = () => Promise.resolve().then(fn).catch(failure)
+}
+function current() {
+  return cat?.models.find((m) => modelKey(m) === key)
+}
+function result(): Draft {
+  return { text: draft.value, by: $('attribution').textContent || '' }
+}
+function display(value: Draft) {
+  draft.value = value.text
+  $('attribution').textContent = value.by
+}
+function update() {
+  const model = current(),
+    running = !!active
+  const translate = action.value === 'Translate to English'
+  $('modelName').textContent = model ? model.label : key ? 'Model unavailable' : 'Choose model'
+  $('destination').textContent = model
+    ? {
+        chatgpt: 'Using ChatGPT plan · ' + cat.account,
+        claude: 'Claude Code · signed-in plan',
+        ollama: 'Ollama · localhost',
+        openai: 'OpenAI API · separate billing',
+        groq: 'Groq API · API key',
+      }[model.provider]
+    : 'Choose a model before running'
+  $('usage').hidden = model?.provider !== 'chatgpt'
+  $('setup').hidden = !!model || !cat
+  $('favorite').hidden = !model || cat.settings.defaultKey === key
+  $('favorite').title = 'Remember this model across launches'
+  $('count').textContent = original.value.length.toLocaleString() + ' / 20,000'
+  $('resultTitle').textContent = translate ? 'English' : 'Result'
+  draft.placeholder = translate
+    ? 'Your translation will appear here.'
+    : 'Your edited message will appear here.'
+  draft.readOnly = running
+  $('run').querySelector('span')!.textContent = running ? 'Stop' : translate ? 'Translate' : 'Run'
+  $('run').disabled = !running && !original.value.trim()
+  $('replace').disabled = running || !capture.target || !draft.value.trim()
+  $('replace').title = capture.target
+    ? 'Replace selection with plain text. Formatting may change.'
+    : 'Use the global shortcut with a supported text selection.'
+  $('copy').disabled = running || !draft.value.trim()
+  $('restore').disabled = !original.value
+  $('previous').hidden = running || !last
+}
+function stop() {
+  if (!active) return
+  active = ''
+  void api.stop().catch(failure)
+  if (pending) display(pending)
+  pending = undefined
+  update()
+  report('Stopped. Draft preserved.')
+}
+function syncCatalog(value: Catalog) {
+  cat = value
+  const old = action.value
+  action.replaceChildren(
+    ...Object.keys(customActions(cat.settings.custom)).map((label) => new Option(label, label))
+  )
+  if ([...action.options].some((o) => o.value === old)) action.value = old
+  $('shortcut').textContent = api.mac
+    ? cat.settings.shortcut
+        .replace(/Command\+/gi, '⌘')
+        .replace(/Option\+/gi, '⌥')
+        .replace(/Shift\+/gi, '⇧')
+    : cat.settings.shortcut.replace('Control', 'Ctrl')
+  update()
+}
+async function refresh(force = false) {
+  const value = await api.catalog(force)
+  syncCatalog(value)
+  if (picker.open) choices()
+  if (settings.open) connections()
+}
+async function run() {
+  if (active) {
+    stop()
+    return
+  }
+  const model = current()
+  if (!model) {
+    showPicker()
+    return
+  }
+  if (!original.value.trim()) return
+  const id = (active = crypto.randomUUID())
+  pending = result()
+  display({ text: '', by: model.label })
+  update()
+  report('Working…')
+  try {
+    const response = await api.run({ id, action: action.value, text: original.value, key })
+    if (active !== id) return
+    if (pending?.text) last = pending
+    display({ text: response, by: model.label })
+    report()
+    draft.focus()
+    cat.settings.recent = [key, ...cat.settings.recent.filter((k) => k !== key)].slice(0, 4)
+  } catch (e) {
+    if (active !== id) return
+    if (pending) display(pending)
+    failure(e)
+  } finally {
+    if (active === id) {
+      active = ''
+      pending = undefined
+      update()
+    }
+  }
+}
+api.onChunk((id, delta) => {
+  if (active === id) draft.value += delta
+})
+api.onSettings(() => {
+  if (!settings.open) showSettings()
+})
+api.onShortcut(() => !settings.open && !picker.open && !original.value && !draft.value && !active)
+api.onOpen(async (data) => {
+  const n = ++session
+  active = ''
+  pending = last = undefined
+  key = ''
+  picker.close()
+  settings.close()
+  capture = data
+  original.value = data.text
+  original.readOnly = !!data.text
+  display({ text: '', by: '' })
+  $('source').textContent = data.source
+  report(data.notice || '')
+  action.selectedIndex = 0
+  update()
+  if (!data.source) return
+  try {
+    const next = await api.catalog()
+    if (session !== n) return
+    key = next.settings.defaultKey
+    syncCatalog(next)
+    if (key && !current()) report('Saved model unavailable. Refresh or choose another.', true)
+    if (data.settings) showSettings()
+    else if (data.target && current() && next.settings.auto) await run()
+    else if (!data.text) original.focus()
+    else $('run').focus()
+  } catch (e) {
+    failure(e)
+  }
+})
+function select(model: Model) {
+  if (modelKey(model) !== key) {
+    stop()
+    key = modelKey(model)
+    report('')
+  }
+  picker.close()
+  update()
+}
+function highlight() {
+  const rows = $('choices').querySelectorAll('button:not(.issue)')
+  rows.forEach((row, i) => row.classList.toggle('active', i === cursor))
+  rows[cursor]?.scrollIntoView({ block: 'nearest' })
+}
+function choices() {
+  list = []
+  cursor = 0
+  const root = $('choices'),
+    filter = input('filter').value.toLowerCase().trim()
+  root.replaceChildren()
+  const items = cat.models.filter((m) =>
+    [m.id, m.label, labels[m.provider]].join(' ').toLowerCase().includes(filter)
+  )
+  function group(name: string, models: Model[], issue?: string) {
+    if (!models.length && (!issue || filter)) return
+    const heading = document.createElement('h3')
+    heading.textContent = name
+    root.append(heading)
+    for (const m of models) {
+      const i = list.push(m) - 1
+      const button = document.createElement('button')
+      const hint = document.createElement('small')
+      const k = modelKey(m)
+      button.textContent = m.label
+      hint.textContent = [
+        name === 'Recent' ? labels[m.provider] : '',
+        k === cat.settings.defaultKey ? 'Default' : '',
+        k === key ? '✓' : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      button.append(hint)
+      button.onclick = () => select(m)
+      button.onmousemove = () => {
+        if (cursor !== i) {
+          cursor = i
+          highlight()
+        }
+      }
+      root.append(button)
+    }
+    if (!models.length && issue) {
+      const button = document.createElement('button')
+      button.textContent = issue
+      button.className = 'issue'
+      button.onclick = showSettings
+      root.append(button)
+    }
+  }
+  group(
+    'Recent',
+    cat.settings.recent.flatMap((k) => items.filter((m) => modelKey(m) === k))
+  )
+  for (const [id, name] of Object.entries(labels))
+    group(
+      name,
+      items.filter((m) => m.provider === id),
+      cat.issues[id as Model['provider']]
+    )
+  if (!root.childElementCount) root.textContent = 'No matching models. Try a different search.'
+  highlight()
+}
+function showPicker() {
+  if (!cat) return
+  input('filter').value = ''
+  picker.showModal()
+  choices()
+  input('filter').focus()
+}
+input('filter').oninput = choices
+input('filter').onkeydown = (e) => {
+  if (!list.length) return
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    select(list[cursor])
+  }
+  if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+    e.preventDefault()
+    cursor = (cursor + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length
+    highlight()
+  }
+}
+click('model', showPicker)
+click('refresh', async () => {
+  $('refresh').disabled = true
+  try {
+    await refresh(true)
+  } finally {
+    $('refresh').disabled = false
+  }
+})
+click('favorite', async () => {
+  await api.save({ ...cat.settings, defaultKey: key, auto: false })
+  await refresh()
+  report('Default saved. Run on shortcut is off.')
+})
+function connections() {
+  $('account').textContent = cat.account
+  $('login').textContent = signing ? 'Cancel sign-in' : cat.connected ? 'Reconnect' : 'Continue with ChatGPT'
+  $('logout').hidden = !cat.connected || signing
+  $('newAccount').hidden = !cat.account || cat.connected || signing
+  $('local').textContent = cat.issues.ollama || 'Available on this device.'
+  const keys = $('keys')
+  keys.replaceChildren()
+  for (const id of ['openai', 'groq'] as const) {
+    const row = document.createElement('div'),
+      field = document.createElement('input')
+    const save = document.createElement('button'),
+      remove = document.createElement('button')
+    row.className = 'row'
+    field.type = 'password'
+    field.autocomplete = 'off'
+    field.placeholder = labels[id] + (cat.keys.includes(id) ? ' · saved' : ' key')
+    save.textContent = 'Save key'
+    remove.textContent = 'Remove'
+    remove.hidden = !cat.keys.includes(id)
+    async function write(value: string) {
+      const message = await api.connect(id, value)
+      field.value = ''
+      await refresh(true)
+      report(message)
+    }
+    save.onclick = () => {
+      if (field.value.trim()) void write(field.value.trim()).catch(failure)
+    }
+    remove.onclick = () => void write('').catch(failure)
+    row.append(field, save, remove)
+    keys.append(row)
+  }
+}
+function showSettings() {
+  if (!cat) return
+  stop()
+  picker.close()
+  settings.showModal()
+  clearDefault = false
+  report()
+  const s = cat.settings
+  input('hotkey').value = s.shortcut
+  input('custom').value = s.custom
+  input('claude').checked = s.claude
+  input('alias').value = s.alias
+  input('auto').checked = s.auto
+  const def = cat.models.find((m) => modelKey(m) === s.defaultKey)
+  $('defaultName').textContent = def
+    ? 'Default · ' + labels[def.provider] + ' / ' + def.label
+    : s.defaultKey
+      ? 'Default unavailable'
+      : 'Choose a model in the editor to set a default.'
+  $('unset').hidden = !s.defaultKey
+  input('auto').disabled = !def
+  connections()
+  settings.querySelector('.scroll')!.scrollTop = 0
+}
+click('unset', () => {
+  clearDefault = true
+  input('auto').checked = false
+  input('auto').disabled = true
+  $('defaultName').textContent = 'No saved default'
+})
+async function login(op: 'login' | 'new' | 'logout') {
+  if (signing) {
+    await api.connect('cancelLogin')
+    return
+  }
+  signing = true
+  connections()
+  report(op === 'logout' ? 'Signing out…' : 'Continue in your browser…')
+  try {
+    const result = await api.connect(op)
+    await refresh(true)
+    report(result)
+  } finally {
+    signing = false
+    connections()
+  }
+}
+click('login', () => login('login'))
+click('newAccount', () => login('new'))
+click('logout', () => login('logout'))
+click('usage', () => api.connect('usage'))
+click('usageSettings', () => api.connect('usage'))
+click('access', async () => {
+  await api.connect('access')
+  report('Allow the app in Privacy & Security → Accessibility, then retry the shortcut.')
+})
+click('preferences', showSettings)
+click('setup', showSettings)
+click('configure', showSettings)
+settings.onclose = () => {
+  $('keys').replaceChildren()
+  if (signing) void api.connect('cancelLogin')
+}
+click('dismiss', () => settings.close())
+click('save', async () => {
+  if (signing) return
+  const s = cat.settings
+  await api.save({
+    ...s,
+    shortcut: input('hotkey').value.trim(),
+    custom: input('custom').value,
+    defaultKey: clearDefault ? '' : s.defaultKey,
+    auto: input('auto').checked,
+    claude: input('claude').checked,
+    alias: input('alias').value.trim(),
+  })
+  await refresh()
+  settings.close()
+  report('Settings saved.')
+})
+click('run', run)
+click('cancel', () => api.close())
+click('close', () => api.close())
+click('restore', () => {
+  stop()
+  if (draft.value) last = result()
+  display({ text: original.value, by: 'Original' })
+  report('Original restored in editor.')
+  update()
+})
+click('previous', () => {
+  if (!last) return
+  const swap = result()
+  display(last)
+  last = swap
+  update()
+  report()
+})
+click('copy', async () => {
+  await api.copy(draft.value)
+  report('Copied.')
+})
+click('replace', async () => {
+  if (!capture.target) return
+  const id = capture.target
+  capture.target = undefined
+  update()
+  await api.replace(id, draft.value)
+})
+original.oninput = () => {
+  stop()
+  update()
+}
+draft.oninput = () => {
+  report()
+  update()
+}
+action.onchange = () => {
+  stop()
+  update()
+}
+window.addEventListener('keydown', (e) => {
+  if (settings.open || picker.open || e.isComposing) return
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    void api.close()
+  } else if (api.mac ? e.metaKey : e.ctrlKey) {
+    if (e.key.toLowerCase() === 'k') {
+      e.preventDefault()
+      showPicker()
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      void run().catch(failure)
+    }
+  }
+})
+for (const d of [settings, picker])
+  d.addEventListener('click', (e) => {
+    if (e.target !== d) return
+    const r = d.getBoundingClientRect()
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close()
+  })
