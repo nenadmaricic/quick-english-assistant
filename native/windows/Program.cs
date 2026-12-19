@@ -167,6 +167,7 @@ class Bridge
     static object Execute(JsonElement request)
     {
         string? op = request.GetProperty("op").GetString();
+        bool instant = request.TryGetProperty("instant", out var mode) && mode.GetBoolean();
         if (op == "clear") { Clear(); return new { }; }
         if (op == "capture" || op == "probe")
         {
@@ -182,7 +183,7 @@ class Bridge
             using var process = Process.GetProcessById(pid);
             // Check the foreground window owner before querying UI Automation, including on click.
             bool fromToolbar = request.TryGetProperty("guard", out var guard);
-            if ((op == "probe" || fromToolbar) && !ToolbarAllowed(process.ProcessName))
+            if ((op == "probe" || fromToolbar || instant) && !ToolbarAllowed(process.ProcessName))
             {
                 if (op == "probe") return new { };
                 return Error("Switch back to Teams and choose the action again.");
@@ -196,12 +197,13 @@ class Bridge
             if (op == "probe") return Probe(same ? previous : null);
             if (fromToolbar && (!same || previous != guard.GetString()))
                 return Error("Focus or selection changed. Choose the action again.");
+            if (instant && EditableDraft() == null) return Error("Focus an editable Teams draft.");
             whole = Empty(range);
             original = (whole ? EditableDraft() : range)?.GetText(20001) ?? "";
             if (original.Length == 0) return Error("Select text or open an editable draft.");
             return new { text = original, source = process.ProcessName, whole, replace = Same() };
         }
-        if (op != "replace" || hwnd == IntPtr.Zero || !SetForegroundWindow(hwnd)) return Error("Cannot restore focus. Use Copy.");
+        if (op != "replace" || hwnd == IntPtr.Zero || (instant ? GetForegroundWindow() != hwnd : !SetForegroundWindow(hwnd))) return Error("Cannot restore focus. Use Copy.");
         for (int attempt = 0; attempt < 50 &&
             (GetForegroundWindow() != hwnd || GetAsyncKeyState(16) < 0 || GetAsyncKeyState(17) < 0); attempt++)
             Thread.Sleep(20);

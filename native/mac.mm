@@ -417,7 +417,7 @@ static NSDictionary *execute(NSDictionary *request){
         if(!inspecting && app.processIdentifier==getppid())
             return error(@"Quick English has focus. Click in your draft and press the shortcut again.");
         // Only the global shortcut can capture from other apps. Check before querying AX.
-        if((inspecting || request[@"guard"]) && !toolbarAllowed(app.bundleIdentifier))
+        if((inspecting || request[@"guard"] || [request[@"instant"] boolValue]) && !toolbarAllowed(app.bundleIdentifier))
             return inspecting ? @{} : error(@"Switch back to Teams and choose the action again.");
         if(inspecting && !activeSource()) return @{};
         AXUIElementRef system=AXUIElementCreateSystemWide();
@@ -454,7 +454,9 @@ static NSDictionary *execute(NSDictionary *request){
     }
     NSString *text=request[@"text"];
     if(![op isEqual:@"replace"]|| !text.length || !original || app.terminated) return error(@"No active selection.");
-    [app activateWithOptions:0];
+    if([request[@"instant"] boolValue]){
+        if(!toolbarAllowed(app.bundleIdentifier) || !sameFocus())return error(@"Teams focus changed.");
+    }else [app activateWithOptions:0];
     pauseFor(0.025);
     for(int i=0;i<60 && (!app.active || modifiersHeld());i++) pauseFor(0.02);
     if(!activeSource() || modifiersHeld()) return error(@"Could not restore focus. Use Copy.");

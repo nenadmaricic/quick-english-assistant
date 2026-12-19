@@ -30,6 +30,7 @@ export class Store {
     custom: '',
     defaultKey: '',
     floating: true,
+    instant: false,
     auto: false,
     recent: [],
     live: false,

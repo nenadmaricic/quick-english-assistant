@@ -386,6 +386,10 @@ try {
   )
   assert.equal(await editor.isChecked('#floating'), true)
   await editor.uncheck('#floating')
+  await editor.check('#instant')
+  await editor.selectOption('#profile', 'Technical')
+  await editor.locator('details').filter({ hasText: 'Personal dictionary' }).locator('summary').click()
+  await editor.fill('#dictionary', 'First = Start\ninternal = private')
   await editor.click('#save')
   await editor.waitForSelector('#settings', { state: 'hidden' })
   assert.equal(JSON.parse(readFileSync(join(dir, 'preferences.json'), 'utf8')).settings.floating, false)
@@ -429,6 +433,17 @@ try {
     assert.equal(await editor.isEnabled('#replace'), false)
     assert.equal(requests.length, count)
   }
+  await app.evaluate(async () => {
+    const cancel = globalThis.instantReplace()
+    await globalThis.instantReplace()
+    await cancel
+  })
+  assert.deepEqual(await app.evaluate(() => globalThis.replacements), [])
+  await app.evaluate(() => globalThis.instantReplace())
+  assert.deepEqual(await app.evaluate(() => globalThis.replacements), ['Can you check the MR by Friday?'])
+  assert.match(requests.at(-1).messages[0].content, /technical English/)
+  assert.match(requests.at(-1).messages[0].content, /Start/)
+  assert.doesNotMatch(requests.at(-1).messages[0].content, /private/)
   console.log('Electron smoke passed with synthetic local models. No external requests.')
 } finally {
   if (app) await app.close().catch(() => {})

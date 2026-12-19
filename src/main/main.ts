@@ -6,6 +6,7 @@ import {
   globalShortcut,
   ipcMain,
   Menu,
+  Notification,
   nativeImage,
   screen,
   shell,
@@ -44,6 +45,11 @@ if (test) {
   app.setPath('userData', test)
   adapters.ollama = ollamaAdapter('http://127.0.0.1:' + Number(process.env.QEA_TEST_PORT))
   if (testBar) {
+    const replacements: string[] = []
+    Object.assign(globalThis, { instantReplace, replacements })
+    platform.replace = async (target, text, instant) => {
+      if (target === 'test-target' && instant) replacements.push(text)
+    }
     platform.capture = async (guard) => {
       // Simulate an asynchronous desktop capture without touching the user's apps.
       await new Promise((resolve) => setTimeout(resolve, 100))
@@ -160,13 +166,58 @@ async function open(mode: 'manual' | 'capture' | 'settings' = 'manual', ready = 
   }
   busy = false
 }
-function bind(shortcut: string) {
+const instantKey = mac ? 'Command+Option+Shift+E' : 'Control+Alt+Shift+E'
+let instantPhase: 'idle' | 'capturing' | 'translating' | 'pasting' | 'cancelled' = 'idle'
+async function instantReplace() {
+  if (instantPhase === 'capturing' || instantPhase === 'translating') {
+    instantPhase = 'cancelled'
+    stop()
+    return
+  }
+  const key = store.settings.defaultKey
+  if (!store.settings.instant || !key || busy || connecting || win.isVisible() || quitting) return
+  busy = true
+  instantPhase = 'capturing'
+  floating?.hide()
+  tray.setToolTip('Translating in Teams… Press the shortcut again to cancel.')
+  const cancelled = () => quitting || instantPhase === 'cancelled'
+  try {
+    const { text, target } = await platform.capture(undefined, true)
+    if (cancelled()) return
+    if (!target) throw Error('No editable selection.')
+    instantPhase = 'translating'
+    const result = await run({ id: 'instant', key, text, action: 'Translate to English' }, true)
+    if (cancelled() || result === text) return
+    check(result)
+    instantPhase = 'pasting'
+    await platform.replace(target, result, true)
+  } catch {
+    if (!cancelled() && Notification.isSupported())
+      new Notification({
+        title: 'Quick English',
+        body: 'Could not confirm replacement. Check your Teams draft and try the editor shortcut.',
+      }).show()
+  } finally {
+    instantPhase = 'idle'
+    busy = false
+    if (!quitting) {
+      tray.setToolTip('Quick English Assistant')
+      platform.clear()
+      platform.warm()
+      floating?.wake()
+    }
+  }
+}
+function bind(shortcut: string, instant = false) {
   if (
     !/^(?:(?:Command|Control|Option|Alt|Shift)\+)+[A-Z0-9]$/i.test(shortcut) ||
     !/(Command|Control|Option|Alt)\+/i.test(shortcut)
   )
     throw Error('Use modifiers plus one letter or digit.')
-  if (!test && !globalShortcut.register(shortcut, () => void open('capture')))
+  if (
+    !test &&
+    !globalShortcut.register(shortcut, () => (instant ? void instantReplace() : void open('capture')))
+  )
     throw Error('Shortcut taken. Choose a different combination.')
 }
 function check(text: string, max = 60000) {
@@ -179,6 +230,7 @@ async function save(s: Settings) {
     typeof s.profile !== 'string' ||
     typeof s.shortcut !== 'string' ||
     s.shortcut.length > 60 ||
+    typeof s.instant !== 'boolean' ||
     typeof s.auto !== 'boolean' ||
     typeof s.floating !== 'boolean' ||
     typeof s.live !== 'boolean' ||
@@ -203,6 +255,7 @@ async function save(s: Settings) {
       shortcut: s.shortcut,
       custom: s.custom,
       alias: s.alias,
+      instant: s.instant,
       auto: s.auto,
       floating: s.floating,
       live: s.live,
@@ -216,16 +269,27 @@ async function save(s: Settings) {
   )
   const change = prev.shortcut !== next.shortcut
   if (change) bind(next.shortcut)
+  if (next.instant && next.shortcut.toLowerCase() === instantKey.toLowerCase()) {
+    if (change && !test) globalShortcut.unregister(next.shortcut)
+    throw Error('Choose a different editor shortcut.')
+  }
+  let registered = false
   try {
+    if (next.instant && !prev.instant) {
+      bind(instantKey, true)
+      registered = true
+    }
     store.save(next)
   } catch (e) {
-    if (change) globalShortcut.unregister(next.shortcut)
+    if (registered && !test) globalShortcut.unregister(instantKey)
+    if (change && !test) globalShortcut.unregister(next.shortcut)
     throw e
   }
-  if (change) globalShortcut.unregister(prev.shortcut)
+  if (change && !test) globalShortcut.unregister(prev.shortcut)
+  if (prev.instant && !next.instant && !test) globalShortcut.unregister(instantKey)
   if (prev.floating !== next.floating) updateTray()
 }
-async function run(r: Request) {
+async function run(r: Request, instant = false) {
   const early = r.checkId === epoch ? preflight : undefined
   stop()
   const version = epoch
@@ -258,7 +322,7 @@ async function run(r: Request) {
     ),
     text: r.text,
     chunk: (delta) => {
-      if (version === epoch) win.webContents.send('chunk', r.id, delta)
+      if (!instant && version === epoch) win.webContents.send('chunk', r.id, delta)
     },
   })
 }
@@ -448,6 +512,13 @@ async function start() {
   } catch {
     dialog.showErrorBox('Shortcut unavailable', 'Open Settings to choose a different global shortcut.')
   }
+  if (store.settings.instant)
+    try {
+      bind(instantKey, true)
+    } catch {
+      store.save({ ...store.settings, instant: false })
+      dialog.showErrorBox('Instant replacement disabled', 'Shortcut unavailable. Check Settings.')
+    }
   await open()
   await floating?.start()
 }
@@ -464,6 +535,10 @@ function updateTray() {
         enabled: !win.isVisible(),
         click: (item) => {
           try {
+            if (busy) {
+              item.checked = store.settings.floating
+              return
+            }
             store.save({ ...store.settings, floating: item.checked })
             if (!item.checked) {
               floating?.hide()

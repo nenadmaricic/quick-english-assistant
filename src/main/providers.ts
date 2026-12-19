@@ -334,5 +334,10 @@ export function choose(models: Model[], key: string) {
 export function preference(input: Settings, previous: Settings, models: Model[]) {
   const changed = input.defaultKey !== previous.defaultKey
   if (changed && input.defaultKey) choose(models, input.defaultKey)
-  return { ...input, auto: !!input.defaultKey && !changed && input.auto, recent: previous.recent }
+  return {
+    ...input,
+    instant: !!input.defaultKey && !changed && input.instant,
+    auto: !!input.defaultKey && !changed && input.auto,
+    recent: previous.recent,
+  }
 }

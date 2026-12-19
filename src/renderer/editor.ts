@@ -571,6 +571,8 @@ function showSettings() {
   input('custom').value = s.custom
   input('claude').checked = s.claude
   input('alias').value = s.alias
+  $('instantKey').textContent = api.mac ? '⌘⌥⇧E' : 'Ctrl+Alt+Shift+E'
+  input('instant').checked = s.instant
   input('auto').checked = s.auto
   input('floating').checked = s.floating
   input('live').checked = s.live
@@ -582,12 +584,15 @@ function showSettings() {
       ? 'Default unavailable'
       : 'Choose a model in the editor to set a default.'
   $('unset').hidden = !s.defaultKey
+  input('instant').disabled = !def
   input('auto').disabled = !def
   connections()
   settings.querySelector('.scroll')!.scrollTop = 0
 }
 click('unset', () => {
   clearDefault = true
+  input('instant').checked = false
+  input('instant').disabled = true
   input('auto').checked = false
   input('auto').disabled = true
   $('defaultName').textContent = 'No saved default'
@@ -659,6 +664,7 @@ click('save', async () => {
     shortcut: input('hotkey').value.trim(),
     custom: input('custom').value,
     defaultKey: clearDefault ? '' : s.defaultKey,
+    instant: input('instant').checked,
     auto: input('auto').checked,
     floating: input('floating').checked,
     live: input('live').checked,

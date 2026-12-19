@@ -43,6 +43,7 @@ const settings: Settings = {
   dictionary: '',
   profile: 'Natural',
   floating: true,
+  instant: true,
   auto: true,
   live: false,
   delay: 700,
@@ -61,6 +62,8 @@ test('changing the default resets automatic sending', () => {
   const other = { ...model, id: 'second' }
   assert.equal(preference({ ...settings, defaultKey: modelKey(other) }, settings, [other]).auto, false)
   assert.equal(preference(settings, settings, [model]).auto, true)
+  assert.equal(preference({ ...settings, defaultKey: modelKey(other) }, settings, [other]).instant, false)
+  assert.equal(preference(settings, settings, [model]).instant, true)
 })
 test('prompts are unique and preserve equal signs', () => {
   assert.equal(customActions('Ticket = Retain x = y').Ticket, 'Retain x = y')

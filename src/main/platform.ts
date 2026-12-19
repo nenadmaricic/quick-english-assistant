@@ -58,7 +58,7 @@ export class Platform {
     })
     return child
   }
-  private command(op: string, text?: string, guard?: string): Promise<Reply> {
+  private command(op: string, text?: string, guard?: string, instant = false): Promise<Reply> {
     return new Promise((resolve, reject) => {
       if (this.pending) return reject(Error('Desktop integration is busy.'))
       const child = this.process ?? this.start()
@@ -72,7 +72,7 @@ export class Platform {
         if (reply.error) reject(Error(reply.error))
         else resolve(reply)
       }
-      child.stdin.write(JSON.stringify({ op, text, guard }) + '\n')
+      child.stdin.write(JSON.stringify({ op, text, guard, instant }) + '\n')
     })
   }
   warm() {
@@ -86,10 +86,10 @@ export class Platform {
     )
     return this.observing
   }
-  async capture(guard?: string): Promise<Capture> {
+  async capture(guard?: string, instant = false): Promise<Capture> {
     await this.observing
     this.target = undefined
-    const reply = await this.command('capture', undefined, guard)
+    const reply = await this.command('capture', undefined, guard, instant)
     if (!reply.text || !/[^\s\u200b\ufeff]/u.test(reply.text))
       throw Error('No text captured. Click in your draft and press the shortcut again.')
     if (reply.text.length > 20000) throw Error('Select up to 20,000 characters.')
@@ -107,11 +107,11 @@ export class Platform {
             : '',
     }
   }
-  async replace(id: string, text: string) {
+  async replace(id: string, text: string, instant = false) {
     if (!this.target || id !== this.target) throw Error('Selection expired. Use Copy.')
     this.target = undefined
     try {
-      await this.command('replace', text)
+      await this.command('replace', text, undefined, instant)
     } finally {
       this.clear()
     }

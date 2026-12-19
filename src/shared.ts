@@ -61,6 +61,7 @@ export type Settings = {
   custom: string
   defaultKey: string
   floating: boolean
+  instant: boolean
   auto: boolean
   live: boolean
   delay: number
