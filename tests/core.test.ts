@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  defaultAction,
   glossary,
   instruction,
   profiles,
@@ -43,6 +44,7 @@ const settings: Settings = {
   dictionary: '',
   profile: 'Natural',
   floating: true,
+  detect: true,
   instant: true,
   auto: true,
   live: false,
@@ -337,4 +339,24 @@ test('only whole matching dictionary terms go to a model', () => {
   assert.doesNotMatch(terms, /secret/)
   assert.throws(() => glossary('abc\nABC = test', ''))
   assert.throws(() => glossary('term = ', ''))
+})
+
+test('detect English while keeping Serbian and ambiguous technical input on translation', () => {
+  for (const s of [
+    'Could you review the MR?',
+    'Thanks!',
+    'I has a problem',
+    'Please check https://primer.rs/izveštaj',
+  ])
+    assert.equal(defaultAction(s, true), 'Fix English')
+  for (const s of [
+    'Да ли ради?',
+    'Mozes li da proveris ovaj pull request?',
+    'Hvala!',
+    'E-1234',
+    'Hvala za code review',
+    'Čekam odgovor.',
+  ])
+    assert.equal(defaultAction(s, true), 'Translate to English')
+  assert.equal(defaultAction('Are you ready?', false), 'Translate to English')
 })

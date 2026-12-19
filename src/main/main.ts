@@ -23,6 +23,7 @@ import {
   type Capture,
   type Settings,
   type Request,
+  defaultAction,
   glossary,
   customActions,
   instruction,
@@ -186,7 +187,10 @@ async function instantReplace() {
     if (cancelled()) return
     if (!target) throw Error('No editable selection.')
     instantPhase = 'translating'
-    const result = await run({ id: 'instant', key, text, action: 'Translate to English' }, true)
+    const result = await run(
+      { id: 'instant', key, text, action: defaultAction(text, store.settings.detect) },
+      true
+    )
     if (cancelled() || result === text) return
     check(result)
     instantPhase = 'pasting'
@@ -230,6 +234,7 @@ async function save(s: Settings) {
     typeof s.profile !== 'string' ||
     typeof s.shortcut !== 'string' ||
     s.shortcut.length > 60 ||
+    typeof s.detect !== 'boolean' ||
     typeof s.instant !== 'boolean' ||
     typeof s.auto !== 'boolean' ||
     typeof s.floating !== 'boolean' ||
@@ -255,6 +260,7 @@ async function save(s: Settings) {
       shortcut: s.shortcut,
       custom: s.custom,
       alias: s.alias,
+      detect: s.detect,
       instant: s.instant,
       auto: s.auto,
       floating: s.floating,

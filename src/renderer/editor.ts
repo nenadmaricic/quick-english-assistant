@@ -1,4 +1,5 @@
 import {
+  defaultAction,
   profiles,
   type Profile,
   type Api,
@@ -163,6 +164,10 @@ function stop() {
   update()
   report('Stopped. Draft preserved.')
 }
+let explicitAction = false
+function detectAction() {
+  if (!explicitAction && cat) action.value = defaultAction(original.value, cat.settings.detect)
+}
 function syncCatalog(value: Catalog) {
   cat = value
   const old = action.value
@@ -170,6 +175,7 @@ function syncCatalog(value: Catalog) {
     ...Object.keys(customActions(cat.settings.custom)).map((label) => new Option(label, label))
   )
   if ([...action.options].some((o) => o.value === old)) action.value = old
+  detectAction()
   $('shortcut').textContent = api.mac
     ? cat.settings.shortcut
         .replace(/Command\+/gi, '⌘')
@@ -335,6 +341,7 @@ api.onOpen(async (data) => {
       ? ''
       : data.source
   report(data.notice || '', failed)
+  explicitAction = !!data.choice
   action.selectedIndex = 0
   update()
   if (!data.source) return
@@ -372,7 +379,7 @@ api.onOpen(async (data) => {
       current() &&
       capturedText.trim() &&
       original.value === capturedText &&
-      (data.choice || action.selectedIndex === 0) &&
+      (data.choice || !explicitAction) &&
       !draft.value &&
       !settings.open &&
       !picker.open &&
@@ -396,6 +403,7 @@ click('prior', () => {
   original.value = saved.original
   original.readOnly = false
   key = saved.key
+  explicitAction = true
   action.value = saved.action
   if (!action.value) action.selectedIndex = 0
   last = saved.last
@@ -572,6 +580,7 @@ function showSettings() {
   input('claude').checked = s.claude
   input('alias').value = s.alias
   $('instantKey').textContent = api.mac ? '⌘⌥⇧E' : 'Ctrl+Alt+Shift+E'
+  input('detect').checked = s.detect
   input('instant').checked = s.instant
   input('auto').checked = s.auto
   input('floating').checked = s.floating
@@ -651,7 +660,8 @@ click('save', async () => {
   if (!input('delay').reportValidity() || !input('delay').value)
     return report('Choose a delay between 300 and 5,000 ms.', true)
   if (
-    (input('dictionary').value !== s.dictionary ||
+    (input('detect').checked !== s.detect ||
+      input('dictionary').value !== s.dictionary ||
       profile.value !== s.profile ||
       input('custom').value !== s.custom) &&
     draft.value
@@ -664,6 +674,7 @@ click('save', async () => {
     shortcut: input('hotkey').value.trim(),
     custom: input('custom').value,
     defaultKey: clearDefault ? '' : s.defaultKey,
+    detect: input('detect').checked,
     instant: input('instant').checked,
     auto: input('auto').checked,
     floating: input('floating').checked,
@@ -706,6 +717,7 @@ click('copy', async () => {
 })
 click('replace', () => run(true))
 function changed() {
+  detectAction()
   if (capture.captureMs !== undefined && !capture.text) $('source').textContent = 'Manual input'
   stop()
   stale = !!draft.value
@@ -741,6 +753,7 @@ draft.oninput = () => {
   update()
 }
 action.onchange = () => {
+  explicitAction = true
   stop()
   stale = !!draft.value
   update()

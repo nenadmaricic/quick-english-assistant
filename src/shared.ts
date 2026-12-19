@@ -5,6 +5,28 @@ export const actions: Record<string, string> = {
   'Make Casual': 'Rewrite in relaxed English suitable for close colleagues.',
   'Make Concise': 'Shorten in English without losing requirements, qualifications, or intent.',
 }
+// Short, mixed-language Teams drafts often contain English product names.
+// Require affirmative English evidence before switching away from translation.
+const serbian = new Set(
+  'da li sam si je smo ste su biti bi bih bilo moze mozes mogu mozemo treba molim te hvala zdravo dobar dan dobro jutro cao ovo ovaj ova ove koji kako kada sta gde ko jos nije nema nemoj vrlo sve sa se za od ali ako reseno proveri proveris posalji posaljes danas sutra sinoc juce sada kasnije imam imamo cu ces cemo cete biti poruka vreme sastanak sest petka dobijem uradim radi radim javim javi zavrseno hocu hoces'.split(
+    ' '
+  )
+)
+const english = new Set(
+  'i you he she we they it my your us our me please thanks thank hello hi hey good morning afternoon night dear yes no okay ok done sorry agreed perfect sure great welcome have has had do does did can could will would should may might must be is are was were been being this that there here what when where how why who the an to of for with from at about and but if not want need let know check send sent tomorrow today yesterday later meeting review ready works working fixed issue problem see call change code deploy update help time all best regards'.split(
+    ' '
+  )
+)
+export function defaultAction(text: string, detect: boolean) {
+  const translate = 'Translate to English'
+  if (!detect) return translate
+  const prose = text.replace(/https?:\/\/\S+|\x60[^\x60]*\x60|\S+@\S+/gi, ' ')
+  if (/[čćžđš\p{Script=Cyrillic}]/iu.test(prose)) return translate
+  const words = prose.toLowerCase().match(/[a-z]+/g) ?? []
+  if (words.some((w) => serbian.has(w))) return translate
+  const score = words.filter((w) => english.has(w)).length
+  return score >= 2 || (score === 1 && words.length <= 4) ? 'Fix English' : translate
+}
 export const profiles = {
   Natural: 'Use natural, friendly business English.',
   Professional: 'Use clear, polished business English with a courteous tone.',
@@ -61,6 +83,7 @@ export type Settings = {
   custom: string
   defaultKey: string
   floating: boolean
+  detect: boolean
   instant: boolean
   auto: boolean
   live: boolean

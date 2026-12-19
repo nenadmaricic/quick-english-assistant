@@ -58,7 +58,9 @@
   <div class="row heading"><h2>Settings</h2><div class="space"></div><button class="icon" id="dismiss" aria-label="Close settings">@icon(x)</button></div>
   <div class="scroll">
     <h3>Editor</h3>
-    <div class="card"><label class="row">Writing style<span class="space"></span><select id="profile"></select></label></div>
+    <div class="card"><label class="row">Writing style<span class="space"></span><select id="profile"></select></label>
+      <label class="row"><input type="checkbox" id="detect"> Detect English and switch to Fix English</label>
+    </div>
     <details class="card"><summary>Personal dictionary</summary>
       <textarea id="dictionary" maxlength="12000" rows="4" aria-label="Personal dictionary" placeholder="Quick English&#10;zahtev = request"></textarea>
       <p>One name to preserve or term = preferred wording per line. Saved locally. Only matches go to your model.</p>

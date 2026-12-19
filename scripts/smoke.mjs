@@ -73,7 +73,10 @@ try {
     await p.press('#filter', 'Enter')
     assert.equal(await p.innerText('#modelName'), name)
   }
+  await p.fill('#original','Could you review this?')
+  assert.equal(await p.inputValue('#action'),'Fix English')
   await p.fill('#original', 'Možeš li da proveriš MR do petka?')
+  assert.equal(await p.inputValue('#action'),'Translate to English')
   await p.click('#model')
   assert.equal(await p.locator('#choices').getByText('remote:cloud').count(), 0)
   await p.press('#filter', 'Escape')
