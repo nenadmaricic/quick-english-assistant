@@ -21,6 +21,8 @@ A menu bar and system tray translator for macOS and Windows. Translate Serbian b
 
 When the editor is already open, selecting text in another app and pressing the shortcut starts a new capture. **Previous draft** lets you recover the last message and your edits until you close the editor. Recovered drafts are Copy-only because their original selection may have changed. Close Settings before using the shortcut. The tray menu opens the editor for manual input and provides Quit.
 
+On macOS the editor uses the native title bar buttons and follows the system light or dark appearance. Press **⌘,** to open Settings. Closing the window keeps Quick English running in the menu bar.
+
 ## Floating toolbar in Microsoft Teams
 
 Close the editor with Esc, then focus a draft or select text in the Microsoft Teams desktop app. Click the purple sparkle to see the five built-in actions and your custom prompts. Pick a model at the bottom to override the default for this action. Choosing an action sends the selected text or draft to that model and opens the result beside the field. Retry runs it again. Copy and Replace are manual. The toolbar hides when you switch away from Teams. Use the global shortcut in other apps, including Teams in a browser.
@@ -28,6 +30,14 @@ Close the editor with Esc, then focus a draft or select text in the Microsoft Te
 Right-click the sparkle or click × to dismiss it for the current selection. To switch it off, use **Floating toolbar in Teams** in the tray while the editor is closed or **Settings → Editor → Show floating toolbar in Teams only**. When enabled, the helper checks the foreground app while the editor is hidden. It checks field focus, selection ranges and positions only in Teams. This check does not retrieve message text, send keys, use the clipboard or submit a request. Opening the menu and choosing a model do not submit the draft.
 
 Placement depends on accessibility support. When Teams on macOS only exposes its window, the button can appear at the lower edge even when the compose box is hidden. Some apps expose no usable position. Use the shortcut in those apps.
+
+## Performance
+
+On macOS, Quick English waits for capture to finish before showing or moving the editor so Teams keeps focus during Copy. Windows can show a reading indicator while capture runs. It can start the Claude account check at the same time. The editor can use your saved model while the other providers finish loading. With the toolbar enabled, the native helper reports transitions into and out of Teams. Outside Teams a fallback check runs every 15 seconds in case the OS misses an event.
+
+**Settings → Performance** shows the latest timings in milliseconds. Show editor measures the request to display the window. Capture measures the helper call. First text and Total translation start when the editor submits a request. Timings stay in memory and contain no draft text. Partial results appear during streaming. Copy and Replace become available only after a successful response.
+
+Automatic translation and live typing can reuse up to eight successful results during one open editor session. Reuse requires the same text, action, prompt, model and account. Choosing Translate, Run or Retry explicitly requests a fresh result. Closing the editor or refreshing models clears this in-memory cache.
 
 ## Capture and translation
 
@@ -37,7 +47,7 @@ The editor opens with the cursor at the end of **Original** so you can keep typi
 
 **Microsoft Teams on macOS** — Press and release ⌘⌥E in the compose box. If Teams hides the selection from accessibility, the assistant tries ⌘C and checks for fresh clipboard content. When Teams also hides the editor, Quick English checks for a caret by selecting one character with Shift and an arrow key. It then uses ⌘↑ and ⌘⇧↓ to select the draft. This can leave the draft highlighted in Teams. If the check fails, select the draft yourself and use the shortcut again. Automatic translation on open includes Teams clipboard captures and whole drafts. Use **Run & replace** for one step or translate first and edit the result. Replace checks the source window, the field and range when available, and the source text. A clipboard capture requires a matching fresh Copy before paste. If Teams loses the selection, use **Copy** and paste manually. Check the unsent message before sending.
 
-**Translate automatically on open** — With this setting enabled, pressing the shortcut immediately sends the captured selection or full draft to your saved model, even if the source only supports Copy. Opening a blank editor, a failed capture or restoring a previous draft does not start a request. You decide when to replace the source text.
+**Translate automatically on open** — With this setting enabled, pressing the shortcut immediately starts translation of the captured selection or full draft with your saved model, even if the source only supports Copy. Opening a blank editor, a failed capture or restoring a previous draft does not start a request. You decide when to replace the source text.
 
 **Live translation** — In **Settings → Editor** enable **Translate while typing in Original**. The delay defaults to 700 ms and accepts 300 to 5,000 ms. After a pause, the app sends the contents of Original to the selected model for the selected action. Further edits cancel the previous request. Earlier requests may still count toward usage. The app does not monitor typing in Teams. Live translation never replaces by itself.
 

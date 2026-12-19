@@ -16,6 +16,7 @@ const original = $<HTMLTextAreaElement>('original'),
 const action = $<HTMLSelectElement>('action'),
   picker = $<HTMLDialogElement>('picker'),
   settings = $<HTMLDialogElement>('settings')
+document.documentElement.classList.toggle('mac', api.mac)
 const modifier = api.mac ? '⌘' : 'Ctrl+'
 $('pickerKey').textContent = modifier + 'K'
 const combined = api.mac ? '⌘⇧↵' : 'Ctrl+Shift+Enter'
@@ -31,6 +32,14 @@ let cat: Catalog,
   signing = false
 let debounce: ReturnType<typeof setTimeout> | undefined
 let progressTimer: ReturnType<typeof setInterval> | undefined
+// Only completed model outputs are reused. Never retain source targets or edited results.
+const recentOutputs = new Map<string, string>()
+let requestStart = 0,
+  firstTextMs: number | undefined
+let lastTiming = ''
+function elapsed(ms?: number) {
+  return ms === undefined ? '—' : Math.round(ms) + ' ms'
+}
 let received = false
 let replaceAfter = ''
 let stale = false
@@ -109,6 +118,7 @@ function update() {
       }[model.provider]
     : ''
   $('destination').title = $('destination').textContent
+  if (api.mac && model) $('destination').textContent = labels[model.provider]
   $('usage').hidden = model?.provider !== 'chatgpt'
   $('setup').hidden = !!model || !cat
   $('favorite').hidden = !model || cat.settings.defaultKey === key
@@ -128,6 +138,7 @@ function update() {
         : 'Run'
   $('run').disabled = !running && !original.value.trim()
   $('replaceLabel').textContent = capture.target && !readyToReplace() ? 'Run & replace' : 'Replace'
+  $('replace').classList.toggle('preferred', !!capture.target && readyToReplace())
   $('replace').disabled = running || !capture.target || (!readyToReplace() && !original.value.trim())
   $('replace').title = capture.target
     ? combined + ' · Translate if needed and replace as plain text. Formatting may change.'
@@ -164,6 +175,7 @@ function syncCatalog(value: Catalog) {
   update()
 }
 async function refresh(force = false) {
+  recentOutputs.clear()
   const value = await api.catalog(force)
   syncCatalog(value)
   if (picker.open) choices()
@@ -177,7 +189,7 @@ async function replace() {
   update()
   await api.replace(id, draft.value)
 }
-async function run(combine = false, background = false) {
+async function run(combine = false, background = false, checkId?: number) {
   cancelTimer()
   if (combine) {
     if (!capture.target) return report('Open a draft with the global shortcut to replace it.', true)
@@ -198,6 +210,15 @@ async function run(combine = false, background = false) {
     return
   }
   if (!original.value.trim()) return
+  const cacheKey = JSON.stringify([
+    key,
+    action.value,
+    customActions(cat.settings.custom)[action.value],
+    original.value,
+  ])
+  const reused = background ? recentOutputs.get(cacheKey) : undefined
+  requestStart = performance.now()
+  firstTextMs = undefined
   const id = (active = crypto.randomUUID())
   replaceAfter = combine ? id : ''
   pending = result()
@@ -212,15 +233,26 @@ async function run(combine = false, background = false) {
         : 'Editing…'
   )
   try {
-    const response = await api.run({ id, action: action.value, text: original.value, key })
+    const response =
+      reused ?? (await api.run({ id, checkId, action: action.value, text: original.value, key }))
     if (active !== id) return
+    const total = performance.now() - requestStart
+    lastTiming = reused
+      ? 'Reused a result from this editor session.'
+      : 'First text ' + elapsed(firstTextMs ?? total) + ' · Total translation ' + elapsed(total)
+    if (!reused) {
+      recentOutputs.set(cacheKey, response)
+      if (recentOutputs.size > 8) recentOutputs.delete(recentOutputs.keys().next().value!)
+    }
     if (pending?.text) last = pending
     stale = false
     display({ text: response, by: model.label })
     report(
       !capture.target && capture.source && capture.source !== 'Manual input'
         ? 'No active target. Copy to paste manually.'
-        : ''
+        : reused
+          ? 'Reused previous translation.'
+          : ''
     )
     if (!background && !picker.open) draft.focus()
     cat.settings.recent = [key, ...cat.settings.recent.filter((k) => k !== key)].slice(0, 4)
@@ -244,6 +276,7 @@ async function run(combine = false, background = false) {
 }
 api.onChunk((id, delta) => {
   if (active !== id) return
+  if (delta.trim()) firstTextMs ??= performance.now() - requestStart
   if (!received) display({ text: '', by: current()?.label ?? '' })
   received = true
   draft.value += delta
@@ -263,7 +296,16 @@ function focusOriginal() {
   original.scrollTop = original.scrollHeight
 }
 api.onFocusOriginal(focusOriginal)
+api.onCapturing(() => {
+  cancelTimer()
+  ++session
+  $('capturing').hidden = false
+  picker.close()
+})
 api.onOpen(async (data) => {
+  $('capturing').hidden = true
+  lastTiming = ''
+  if (!data.source) recentOutputs.clear()
   cancelTimer()
   replaceAfter = ''
   stale = composing = false
@@ -280,17 +322,33 @@ api.onOpen(async (data) => {
   const capturedText = original.value
   if (data.source && !data.settings) focusOriginal()
   display({ text: '', by: '' })
-  $('source').textContent = data.source
-  report(data.notice || '')
+  const failed = data.captureMs !== undefined && !capturedText.trim()
+  $('source').textContent = failed
+    ? 'No text captured'
+    : api.mac && data.source === 'Manual input'
+      ? ''
+      : data.source
+  report(data.notice || '', failed)
   action.selectedIndex = 0
   update()
   if (!data.source) return
   if (!cat) $('modelName').textContent = 'Loading models…'
   try {
-    const next = await api.catalog()
+    const next = await api.catalog(false, !data.choice && !data.settings)
     if (session !== n || capture !== data) return
     key = data.choice?.key ?? next.settings.defaultKey
     syncCatalog(next)
+    if (next.partial) {
+      void api
+        .catalog()
+        .then((full) => {
+          if (cat !== next || session !== n) return
+          syncCatalog(full)
+          if (picker.open) choices()
+          if (settings.open) connections()
+        })
+        .catch(failure)
+    }
     if (data.choice) {
       action.value = data.choice.action
       if (!action.value) {
@@ -315,7 +373,7 @@ api.onOpen(async (data) => {
       !active &&
       !debounce
     )
-      await run(false, true)
+      await run(false, true, data.checkId)
   } catch (e) {
     failure(e)
   }
@@ -488,6 +546,15 @@ function showSettings() {
   stop()
   picker.close()
   settings.showModal()
+  $('timings').textContent =
+    [
+      capture.visibleMs !== undefined
+        ? 'Show editor ' + elapsed(capture.visibleMs) + ' · Capture ' + elapsed(capture.captureMs)
+        : '',
+      lastTiming,
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'No measurements yet.'
   if (api.mac) void checkAccess('check').catch(failure)
   clearDefault = false
   report()
@@ -617,6 +684,7 @@ click('copy', async () => {
 })
 click('replace', () => run(true))
 function changed() {
+  if (capture.captureMs !== undefined && !capture.text) $('source').textContent = 'Manual input'
   stop()
   stale = !!draft.value
   report(stale ? 'Original changed. Translate again.' : '')

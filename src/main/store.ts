@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { authorize, refreshSession, revoke, type Session } from './auth'
 import { adapters, claudeIdentity, type Connection } from './providers'
-import { type Provider, type Settings, type Catalog, labels } from '../shared'
+import { type Provider, type Settings, type Catalog, labels, modelKey } from '../shared'
 
 type Secrets = { session?: Session; openai?: string; groq?: string }
 const atomic = (path: string, data: Buffer | string) => {
@@ -22,6 +22,7 @@ export class Store {
   private revision = 0
   private cache?: Catalog
   private loading?: Promise<Catalog>
+  private preferred?: Promise<Catalog>
   settings: Settings = {
     shortcut: process.platform === 'darwin' ? 'Command+Option+E' : 'Control+Shift+E',
     custom: '',
@@ -51,6 +52,7 @@ export class Store {
   private invalidate() {
     this.revision++
     this.cache = undefined
+    this.preferred = undefined
     this.loading = undefined
   }
   private write(data: Secrets) {
@@ -128,18 +130,30 @@ export class Store {
     if (!token) throw Error('Add an API key in Settings.')
     return { token, account: createHash('sha256').update(token).digest('hex') }
   }
-  async catalog(refresh = false): Promise<Catalog> {
-    if (this.cache && !refresh) return { ...this.cache, settings: this.settings }
-    if (this.loading) return this.loading
-    const request = this.loadCatalog()
-    this.loading = request
-    try {
-      return await request
-    } finally {
-      if (this.loading === request) this.loading = undefined
-    }
+  hasClaudeModel(key: string) {
+    return !!this.cache?.models.some((m) => m.provider === 'claude' && modelKey(m) === key)
   }
-  private async loadCatalog(): Promise<Catalog> {
+  catalog(refresh = false, early = false): Promise<Catalog> {
+    if (this.cache && !refresh) return Promise.resolve({ ...this.cache, settings: this.settings })
+    if (!this.loading) {
+      // A slow unrelated provider must not hold up the selected model.
+      let notify!: (catalog: Catalog) => void
+      const preferred = new Promise<Catalog>((resolve) => {
+        notify = resolve
+      })
+      const request = this.loadCatalog(notify).finally(() => {
+        if (this.loading === request) {
+          this.loading = undefined
+          this.preferred = undefined
+        }
+      })
+      this.loading = request
+      this.preferred = Promise.race([request, preferred])
+      void this.preferred.catch(() => {})
+    }
+    return early && this.preferred ? this.preferred : this.loading
+  }
+  private async loadCatalog(notify: (value: Catalog) => void): Promise<Catalog> {
     const revision = this.revision
     const s = this.secrets.session
     const result: Catalog = {
@@ -157,7 +171,10 @@ export class Store {
           const c = await this.connection(provider, signal)
           const models = await adapters[provider].list(c, signal)
           if (!models.length) throw Error('No available models.')
-          return models.map((m) => ({ ...m, provider, account: c.account }))
+          const ready = models.map((m) => ({ ...m, provider, account: c.account }))
+          if (revision === this.revision && ready.some((m) => modelKey(m) === this.settings.defaultKey))
+            notify({ ...result, settings: this.settings, models: ready, partial: true })
+          return ready
         } catch (e) {
           result.issues[provider] =
             provider === 'ollama'

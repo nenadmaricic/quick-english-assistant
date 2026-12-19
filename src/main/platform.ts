@@ -26,6 +26,7 @@ export function macPrivacyPane(version: string) {
   }
 }
 export class Platform {
+  onTeamsChange?: (active?: boolean) => void
   private process?: ChildProcessWithoutNullStreams
   private observing?: Promise<Anchor | undefined>
   private pending?: (r: Reply) => void
@@ -37,6 +38,7 @@ export class Platform {
     const fail = () => {
       if (this.process !== child) return
       this.process = undefined
+      this.onTeamsChange?.()
       this.target = undefined
       this.pending?.({ error: 'Desktop integration unavailable. Use manual copy and paste.' })
     }
@@ -46,7 +48,9 @@ export class Platform {
     createInterface({ input: child.stdout }).on('line', (line) => {
       if (this.process !== child) return
       try {
-        this.pending?.(JSON.parse(line))
+        const message = JSON.parse(line)
+        if (typeof message.teamsActive === 'boolean') this.onTeamsChange?.(message.teamsActive)
+        else this.pending?.(message)
       } catch {
         child.kill()
         fail()
@@ -86,8 +90,9 @@ export class Platform {
     await this.observing
     this.target = undefined
     const reply = await this.command('capture', undefined, guard)
-    if (!reply.text?.trim() || reply.text.length > 20000)
-      throw Error('Select between 1 and 20,000 characters.')
+    if (!reply.text || !/[^\s\u200b\ufeff]/u.test(reply.text))
+      throw Error('No text captured. Click in your draft and press the shortcut again.')
+    if (reply.text.length > 20000) throw Error('Select up to 20,000 characters.')
     if (reply.replace) this.target = randomUUID()
     return {
       text: reply.text,
@@ -124,5 +129,6 @@ export class Platform {
     this.target = undefined
     this.process?.kill()
     this.process = undefined
+    this.onTeamsChange?.()
   }
 }

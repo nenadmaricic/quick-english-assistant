@@ -82,6 +82,63 @@ const chatgpt: Adapter = {
     return readStream(response, j.chunk)
   },
 }
+// Stream previews while retaining the provider's completion checks. Partial
+// responses must never become eligible for replacement or reuse.
+export async function readOllama(response: Response, chunk: Job['chunk']) {
+  if (!response.body) throw Error('Missing response body.')
+  let buffer = '',
+    text = '',
+    done = false
+  function line(value: string) {
+    if (!value.trim()) return
+    const event = JSON.parse(value)
+    if (done || event.error || event.done_reason === 'length')
+      throw Error('Ollama stopped before completion.')
+    const delta = event.message?.content
+    if (typeof delta === 'string' && delta) {
+      text += delta
+      chunk(delta)
+    }
+    done = event.done === true
+  }
+  for await (const part of response.body.pipeThrough(new TextDecoderStream())) {
+    const lines = (buffer + part).split('\n')
+    buffer = lines.pop()!
+    for (const value of lines) line(value)
+  }
+  line(buffer)
+  if (!done) throw Error('Ollama stopped before completion.')
+  return text
+}
+export async function readGroq(response: Response, chunk: Job['chunk']) {
+  if (!response.body) throw Error('Missing response body.')
+  let text = '',
+    stopped = false,
+    done = false
+  const parser = createParser({
+    onEvent({ data }) {
+      if (data === '[DONE]') {
+        done = true
+        return
+      }
+      const event = JSON.parse(data)
+      if (event.error || done) throw Error('Generation did not complete.')
+      const choice = event.choices?.[0]
+      const delta = choice?.delta?.content
+      if (typeof delta === 'string' && delta) {
+        text += delta
+        chunk(delta)
+      }
+      if (choice?.finish_reason) {
+        if (choice.finish_reason !== 'stop') throw Error('Incomplete response.')
+        stopped = true
+      }
+    },
+  })
+  for await (const part of response.body.pipeThrough(new TextDecoderStream())) parser.feed(part)
+  if (!done || !stopped) throw Error('Interrupted response. Your previous draft is unchanged.')
+  return text
+}
 export function ollamaAdapter(url = local): Adapter {
   return {
     async list(_, signal) {
@@ -95,20 +152,17 @@ export function ollamaAdapter(url = local): Adapter {
       const info = (await (await http(url + '/api/show', j.signal, undefined, { model })).json()) as any
       if (/cloud/i.test(model) || info.remote_model || info.remote_host || !info.model_info)
         throw Error('Choose an installed local Ollama model.')
-      const result = (await (
-        await http(url + '/api/chat', j.signal, undefined, {
-          model,
-          stream: false,
-          think: false,
-          keep_alive: '1m',
-          messages: [
-            { role: 'system', content: j.system },
-            { role: 'user', content: j.text },
-          ],
-        })
-      ).json()) as any
-      if (!result.done || result.done_reason === 'length') throw Error('Ollama stopped before completion.')
-      return result.message?.content
+      const response = await http(url + '/api/chat', j.signal, undefined, {
+        model,
+        stream: true,
+        think: false,
+        keep_alive: '1m',
+        messages: [
+          { role: 'system', content: j.system },
+          { role: 'user', content: j.text },
+        ],
+      })
+      return readOllama(response, j.chunk)
     },
   }
 }
@@ -128,17 +182,15 @@ function keyed(base: string): Adapter {
     },
     async generate(c, j) {
       if (base === openai) return chatgpt.generate(c, j)
-      const result = (await (
-        await http(base + '/chat/completions', j.signal, c.token, {
-          model: j.model.id,
-          messages: [
-            { role: 'system', content: j.system },
-            { role: 'user', content: j.text },
-          ],
-        })
-      ).json()) as any
-      if (result.choices?.[0]?.finish_reason !== 'stop') throw Error('Incomplete response.')
-      return result.choices[0].message.content
+      const response = await http(base + '/chat/completions', j.signal, c.token, {
+        model: j.model.id,
+        stream: true,
+        messages: [
+          { role: 'system', content: j.system },
+          { role: 'user', content: j.text },
+        ],
+      })
+      return readGroq(response, j.chunk)
     },
   }
 }
@@ -212,7 +264,7 @@ const claude: Adapter = {
     }))
   },
   async generate(_, j) {
-    // Store.connection validates the signed-in account immediately before generation.
+    // A fresh check for this request validates the signed-in account before generation.
     return cli(
       [
         '--print',

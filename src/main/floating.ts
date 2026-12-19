@@ -46,6 +46,9 @@ export class FloatingBar {
   private dismissed?: string
   private timer?: NodeJS.Timeout
   private cycle = 0
+  private polling = false
+  private inTeams?: boolean
+  private loaded = false
 
   constructor(private options: Options) {
     const bar = (this.bar = new BrowserWindow({
@@ -111,7 +114,18 @@ export class FloatingBar {
   }
   async start() {
     await this.bar.loadFile(page)
-    void this.poll()
+    this.loaded = true
+    this.wake()
+  }
+  foreground(active?: boolean) {
+    this.inTeams = active
+    if (active === false && this.anchor) this.hide()
+    this.wake()
+  }
+  wake() {
+    if (!this.loaded || this.polling || this.bar.isDestroyed()) return
+    clearTimeout(this.timer)
+    if (this.options.enabled()) this.timer = setTimeout(() => void this.poll(), 0)
   }
   destroy() {
     if (this.timer) clearTimeout(this.timer)
@@ -159,6 +173,7 @@ export class FloatingBar {
     }
   }
   private async poll() {
+    this.polling = true
     const cycle = this.cycle
     try {
       if (!this.options.enabled()) {
@@ -167,6 +182,7 @@ export class FloatingBar {
       }
       const raw = await this.options.probe()
       if (this.bar.isDestroyed() || cycle !== this.cycle || !this.options.enabled()) return
+      if (this.inTeams === false && raw) this.inTeams = true
       if (!raw || ![raw.x, raw.y, raw.width, raw.height].every(Number.isFinite)) {
         if (this.anchor) this.hide()
         if (!raw) this.dismissed = undefined
@@ -181,7 +197,13 @@ export class FloatingBar {
     } catch {
       if (cycle === this.cycle) this.hide()
     } finally {
-      if (!this.bar.isDestroyed()) this.timer = setTimeout(() => void this.poll(), this.anchor ? 330 : 520)
+      this.polling = false
+      // A slow fallback also recovers from missed notifications after sleep.
+      if (!this.bar.isDestroyed() && this.options.enabled())
+        this.timer = setTimeout(
+          () => void this.poll(),
+          this.inTeams === false ? 15000 : this.anchor ? 330 : 520
+        )
     }
   }
 }

@@ -5,8 +5,65 @@
 #undef main
 #include <cassert>
 
+// Match the bridge's main-queue execution before any UI or timers exist.
+// A nested run loop can return immediately here when it has no input source.
+static void testBridgeWait(){
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        dispatch_sync(dispatch_get_main_queue(),^{
+            @autoreleasepool{
+                NSPasteboard *board=[NSPasteboard pasteboardWithUniqueName];
+                auto yes=^bool{ return true; };
+                bool empty=false;
+                double start=NSProcessInfo.processInfo.systemUptime;
+                assert(!copySelection(board,yes,yes,&empty,initialCopyPolls));
+                double elapsed=NSProcessInfo.processInfo.systemUptime-start;
+                printf("Main-queue Copy timeout %.1f ms\n",elapsed*1000);
+                fflush(stdout);
+                assert(empty && elapsed >= 0.475);
+                // Simulate a WebView publishing to this private clipboard later,
+                // independently of the helper's main run loop.
+                auto readLater=^NSString *(NSString *value, bool *noSelection){
+                    return copySelection(board,yes,^bool{
+                        if(value){
+                            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,80*NSEC_PER_MSEC),
+                                dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+                                    @autoreleasepool{
+                                        NSPasteboardItem *item=[NSPasteboardItem new];
+                                        [item setString:value forType:NSPasteboardTypeString];
+                                        [board clearContents];
+                                        [board writeObjects:@[item]];
+                                    }
+                                });
+                        }
+                        return true;
+                    },noSelection,initialCopyPolls);
+                };
+                clearTarget();
+                NSString *selected=captureText(nil,nil,true,
+                    ^NSString *(bool *none){return readLater(@"phrase",none);},
+                    ^NSString *{assert(false);return nil;});
+                assert([selected isEqual:@"phrase"] && copied && !whole);
+                clearTarget();
+                NSString *full=captureText(nil,nil,true,
+                    ^NSString *(bool *none){return readLater(nil,none);},
+                    ^NSString *{
+                        return keyboardDraft(^bool(CGKeyCode,CGEventFlags){return true;},
+                            ^NSString *(bool *none){return readLater(none ? @"t" : @"Whole draft",none);});
+                    });
+                assert([full isEqual:@"Whole draft"] && whole);
+                assert(!board.types.count);
+                clearTarget();
+                [board releaseGlobally];
+                CFRunLoopStop(CFRunLoopGetMain());
+            }
+        });
+    });
+    CFRunLoopRun();
+}
+
 int main(){
     @autoreleasepool{
+        testBridgeWait();
         assert(toolbarAllowed(@"com.microsoft.teams2"));
         assert(toolbarAllowed(@"com.microsoft.teams"));
         assert(!toolbarAllowed(@"com.apple.TextEdit"));
@@ -77,6 +134,27 @@ int main(){
             }
         }
         assert(drafts==4);
+        // A delayed WebView copy must still win over the full draft.
+        clearTarget();
+        auto delayedCopy=^NSString *(bool *empty){
+            return copySelection(board,focused,^bool{
+                [NSTimer scheduledTimerWithTimeInterval:0.30 repeats:NO block:^(NSTimer *){
+                    put(@"only this phrase");
+                }];
+                return true;
+            },empty,initialCopyPolls);
+        };
+        assert([captureText(nil,caretRange,true,delayedCopy,draft) isEqual:@"only this phrase"]);
+        assert(copied && !whole && drafts==4);
+        assert([[board stringForType:NSPasteboardTypeString] isEqual:@"Prior text"]);
+        clearTarget();
+        assert(markerOnly(@"\u200B\uFEFF"));
+        assert(!markerOnly(@"a\u200B"));
+        assert([captureText(@"\u200B",caretRange,true,none,draft) isEqual:@"first line\nsecond line"]);
+        assert(whole && drafts==5);
+        clearTarget();
+        assert([captureText(@"\u200B",selection,true,none,draft) isEqual:@"\u200B"]);
+        assert(!whole && drafts==5);
         clearTarget();
         assert(!captureText(nil,caretRange,false,none,^NSString *{return nil;}));
         assert(!whole);

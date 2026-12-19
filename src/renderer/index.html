@@ -5,8 +5,10 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
 <title>Quick English Assistant</title>
 <link rel="stylesheet" href="editor.css">
+<link rel="stylesheet" href="mac.css">
 </head>
 <body>
+<div id="capturing" role="status" hidden>Reading text…</div>
 <header>
   <div class="logo">@icon(languages)</div>
   <strong>Quick English</strong>
@@ -58,18 +60,18 @@
     <h3>Editor</h3>
     <div class="card">
       <label class="row"><input type="checkbox" id="floating"> Show floating toolbar in Teams only</label>
-      <p>Close the editor to see the sparkle button. Choose an action to send the selection or draft to your model. Right-click the button to hide it.</p>
+      <p>Close the editor to see the sparkle in Teams. Only choosing an action sends text to your model.</p>
     </div>
     <div class="card">
       <label class="row"><input type="checkbox" id="live"> Translate while typing in Original</label>
       <label class="row">Pause before translating <input type="number" id="delay" min="300" max="5000" step="1" required> ms</label>
-      <p>Each pause sends the draft to the selected model and may count toward usage. Replace stays manual.</p>
+      <p>Each pause can send the draft to your model and count toward usage.</p>
     </div>
     <div class="card">
       <label>Global shortcut<input id="hotkey" placeholder="Control+Shift+E"></label>
       <div class="row"><span id="defaultName"></span><div class="space"></div><button class="link" id="unset">Clear default</button></div>
       <label class="row"><input type="checkbox" id="auto"> Translate automatically on open</label>
-      <p>The shortcut sends selected text or the entire draft to your saved model. Replace stays manual.</p>
+      <p>The shortcut sends the selection or full draft to your saved model. You decide when to replace it.</p>
     </div>
     <div id="selectionAccess" class="card" hidden>
       <div class="row"><strong>Selection access</strong><div class="space"></div><span id="accessStatus" role="status"></span></div>
@@ -80,6 +82,7 @@
         <button class="link" id="checkAccess">@icon(refresh-cw) Check again</button>
       </div>
     </div>
+    <details class="card"><summary>Performance</summary><p id="timings">No measurements yet.</p></details>
     <h3>Connections</h3>
     <div class="card">
       <div class="row"><strong>ChatGPT</strong><span id="account"></span><div class="space"></div><button id="login">Continue with ChatGPT</button></div>

@@ -8,6 +8,8 @@ import {
   ollamaAdapter,
   preference,
   readStream,
+  readOllama,
+  readGroq,
   type Adapter,
 } from '../src/main/providers'
 import { authorize, checkGrant } from '../src/main/auth'
@@ -264,4 +266,41 @@ test('toolbar observation asks only for geometry and passes the observed identit
   assert.equal(current.text, 'Selected')
   assert.equal(await p.probe(), undefined)
   assert.deepEqual(calls, ['probe', 'capture', 'capture'])
+})
+
+function splitResponse(text: string) {
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        for (const byte of new TextEncoder().encode(text)) controller.enqueue(Uint8Array.of(byte))
+        controller.close()
+      },
+    })
+  )
+}
+test('Ollama streams split lines and refuses incomplete or truncated replies', async () => {
+  const parts: string[] = []
+  const partial = '{"message":{"content":"Možeš "},"done":false}\r\n'
+  const end = '{"message":{"content":"li?"},"done":true,"done_reason":"stop"}'
+  assert.equal(await readOllama(splitResponse(partial + end), (d) => parts.push(d)), 'Možeš li?')
+  assert.deepEqual(parts, ['Možeš ', 'li?'])
+  for (const body of [partial, partial + end.replace('stop', 'length'), partial + '{"error":"offline"}'])
+    await assert.rejects(readOllama(new Response(body), () => {}))
+})
+test('Groq streams only content and requires a successful finish and end marker', async () => {
+  const parts: string[] = []
+  const partial =
+    'data: {"choices":[{"delta":{"reasoning":"hidden"}}]}\n\ndata: {"choices":[{"delta":{"content":"Ćao"}}]}\n\n'
+  const end = 'data: {"choices":[{"finish_reason":"stop"}]}\n\n'
+  const done = 'data: [DONE]\n\n'
+  assert.equal(await readGroq(splitResponse(partial + end + done), (d) => parts.push(d)), 'Ćao')
+  assert.deepEqual(parts, ['Ćao'])
+  for (const body of [partial + done, partial + end, partial + end.replace('stop', 'length') + done])
+    await assert.rejects(readGroq(new Response(body), () => {}))
+})
+
+test('invisible clipboard markers cannot become a draft or a replacement target', async () => {
+  const p = new Platform('')
+  Object.defineProperty(p, 'command', { value: async () => ({ text: '\u200b\ufeff\n', replace: true }) })
+  await assert.rejects(p.capture(), /No text captured/)
 })

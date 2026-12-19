@@ -119,6 +119,40 @@ class Bridge
     static bool ToolbarAllowed(string name) =>
         name.Equals("ms-teams", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("Teams", StringComparison.OrdinalIgnoreCase);
+    delegate void ForegroundCallback(IntPtr hook, uint evt, IntPtr window, int obj, int child, uint thread, uint time);
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module,
+        ForegroundCallback callback, uint processId, uint threadId, uint flags);
+    static bool watching;
+    static bool? lastTeams;
+    static void ReportForeground()
+    {
+        bool active = false;
+        try
+        {
+            GetWindowThreadProcessId(GetForegroundWindow(), out int pid);
+            using var process = Process.GetProcessById(pid);
+            active = ToolbarAllowed(process.ProcessName);
+        }
+        catch { /* The window may already have closed. */ }
+        if (lastTeams == active) return;
+        lastTeams = active;
+        Console.WriteLine(JsonSerializer.Serialize(new { teamsActive = active }));
+    }
+    static void WatchForeground()
+    {
+        if (watching) return;
+        watching = true;
+        // Out-of-context callbacks need a message loop. Keep UI Automation
+        // and clipboard operations on their original STA thread.
+        new Thread(() => {
+            const uint Foreground = 3;
+            ForegroundCallback callback = (_, _, _, _, _, _, _) => ReportForeground();
+            if (SetWinEventHook(Foreground, Foreground, IntPtr.Zero, callback, 0, 0, 0) == IntPtr.Zero) return;
+            ReportForeground();
+            Application.Run();
+            GC.KeepAlive(callback);
+        }) { IsBackground = true }.Start();
+    }
     static object Probe(string? previous)
     {
         // Query only range geometry and control metadata, never draft text.
@@ -136,6 +170,7 @@ class Bridge
         if (op == "clear") { Clear(); return new { }; }
         if (op == "capture" || op == "probe")
         {
+            if (op == "probe") WatchForeground();
             var previous = anchorId;
             var priorWindow = hwnd;
             var priorField = element;

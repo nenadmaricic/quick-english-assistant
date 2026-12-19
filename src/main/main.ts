@@ -35,6 +35,17 @@ const testBar = !!test && process.env.QEA_TEST_BAR === '1'
 if (test) {
   app.setPath('userData', test)
   adapters.ollama = ollamaAdapter('http://127.0.0.1:' + Number(process.env.QEA_TEST_PORT))
+  if (testBar) {
+    platform.capture = async (guard) => {
+      // Simulate an asynchronous desktop capture without touching the user's apps.
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      return {
+        text: guard ? 'Synthetic toolbar draft' : 'First line\nSecond line',
+        source: 'Microsoft Teams',
+        target: 'test-target',
+      }
+    }
+  }
 }
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
@@ -60,8 +71,11 @@ else {
       app.quit()
     })
 }
+// A single account check may overlap only the capture that started it.
+let preflight: { key: string; started: number; check: ReturnType<Store['connection']> } | undefined
 let preparing: AbortController | undefined
 function stop() {
+  preflight = undefined
   preparing?.abort()
   preparing = undefined
   epoch++
@@ -79,9 +93,10 @@ function close() {
 async function open(mode: 'manual' | 'capture' | 'settings' = 'manual', ready = false, request?: BarRequest) {
   floating?.hide()
   if (busy) return
+  if (win.isMinimized() && mode !== 'capture') win.restore()
   if (win.isVisible() && !ready) {
     if (mode === 'settings') win.webContents.send('settings')
-    if (mode === 'capture' && !win.isFocused()) win.webContents.send('shortcut')
+    if (mode === 'capture' && (mac || !win.isFocused())) win.webContents.send('shortcut')
     else {
       win.focus()
       if (mode !== 'settings') win.webContents.send('focus-original')
@@ -89,27 +104,49 @@ async function open(mode: 'manual' | 'capture' | 'settings' = 'manual', ready = 
     return
   }
   busy = true
+  const start = performance.now()
+  function positionEditor() {
+    const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+    const [w, h] = win.getSize()
+    if (request) win.setBounds(beside(request.anchor, w, h))
+    else
+      win.setPosition(Math.round(area.x + (area.width - w) / 2), Math.round(area.y + (area.height - h) / 2))
+  }
   const data: Capture = { text: '', source: 'Manual input', settings: mode === 'settings' }
   if (mode === 'capture') {
     stop()
+    // On macOS even an inactive window under the pointer can be raised
+    // while Teams is handling Copy. Keep it in place until capture ends.
+    win.webContents.send('capturing')
+    if (!mac) {
+      positionEditor()
+      if (!test && !win.isVisible()) win.showInactive()
+      data.visibleMs = Math.round(performance.now() - start)
+    }
+    const key = request?.choice.key ?? (store.settings.auto ? store.settings.defaultKey : '')
+    if (key && store.hasClaudeModel(key)) {
+      const check = store.connection('claude', AbortSignal.timeout(12000))
+      void check.catch(() => {}) // Capture can fail or be cancelled before the check is consumed.
+      preflight = { key, started: performance.now(), check }
+      data.checkId = epoch
+    }
+    const captureStart = performance.now()
     try {
-      const captured =
-        testBar && request
-          ? { text: 'Synthetic toolbar draft', source: 'Test editor', target: 'test-target' }
-          : await platform.capture(request?.anchor.id)
+      const captured = await platform.capture(request?.anchor.id)
       Object.assign(data, captured)
       if (request) data.choice = request.choice
     } catch (e) {
       platform.clear()
+      preflight = undefined
       data.notice = (e as Error).message
     }
+    data.captureMs = Math.round(performance.now() - captureStart)
   }
-  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
-  const [w, h] = win.getSize()
-  if (request) win.setBounds(beside(request.anchor, w, h))
-  else win.setPosition(Math.round(area.x + (area.width - w) / 2), Math.round(area.y + (area.height - h) / 2))
+  if (mac || mode !== 'capture') positionEditor()
+  if (mac && mode === 'capture') data.visibleMs = Math.round(performance.now() - start)
   win.webContents.send('open', data)
   if (!test) {
+    if (win.isMinimized()) win.restore()
     win.show()
     win.focus()
   }
@@ -176,19 +213,23 @@ async function save(s: Settings) {
   if (prev.floating !== next.floating) updateTray()
 }
 async function run(r: Request) {
+  const early = r.checkId === epoch ? preflight : undefined
   stop()
   const version = epoch
   check(r.text, 20000)
   check(r.id, 90)
   const prompts = customActions(store.settings.custom)
   if (!Object.hasOwn(prompts, r.action)) throw Error('Unknown action.')
-  const model = choose((await store.catalog()).models, r.key)
+  const model = choose((await store.catalog(false, r.key === store.settings.defaultKey)).models, r.key)
   if (version !== epoch) throw Error('Cancelled.')
   const controller = (preparing = new AbortController())
-  const c = await store.connection(
-    model.provider,
-    AbortSignal.any([controller.signal, AbortSignal.timeout(12000)])
-  )
+  const c =
+    early && early.key === r.key && model.provider === 'claude' && performance.now() - early.started < 2000
+      ? await early.check
+      : await store.connection(
+          model.provider,
+          AbortSignal.any([controller.signal, AbortSignal.timeout(12000)])
+        )
   if (c.account !== model.account || version !== epoch) throw Error('Cancelled. Check your model selection.')
   if (store.settings.recent[0] !== r.key)
     store.save({
@@ -205,7 +246,7 @@ async function run(r: Request) {
   })
 }
 async function invoke(name: string, a: any, b: any) {
-  if (name === 'catalog') return store.catalog(!!a)
+  if (name === 'catalog') return store.catalog(!!a, !!b)
   if ((!test && !win.isVisible()) || busy) throw Error('Window unavailable.')
   switch (name) {
     case 'close':
@@ -214,7 +255,9 @@ async function invoke(name: string, a: any, b: any) {
       win.focus()
       return
     case 'capture':
-      if (!win.isFocused()) return open('capture', true)
+      // On macOS the native helper checks the foreground process. Electron
+      // can still report the previous key window during an app switch.
+      if (mac || !win.isFocused()) return open('capture', true)
       return
     case 'stop':
       return stop()
@@ -288,10 +331,18 @@ async function start() {
     minWidth: 390,
     minHeight: 260,
     show: false,
-    frame: false,
+    frame: mac,
+    ...(mac
+      ? {
+          titleBarStyle: 'hidden' as const,
+          trafficLightPosition: { x: 12, y: 11 },
+          vibrancy: 'sidebar' as const,
+          visualEffectState: 'active' as const,
+        }
+      : {}),
     alwaysOnTop: true,
     fullscreenable: false,
-    backgroundColor: '#f5f6fa',
+    backgroundColor: mac ? '#00000000' : '#f5f6fa',
     title: 'Quick English Assistant',
     webPreferences: {
       backgroundThrottling: !test,
@@ -304,6 +355,29 @@ async function start() {
     },
   })
   if (mac) {
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        {
+          label: app.name,
+          submenu: [
+            { role: 'about' },
+            { type: 'separator' },
+            { label: 'Settings…', accelerator: 'Command+,', click: () => void open('settings') },
+            { type: 'separator' },
+            { role: 'services' },
+            { type: 'separator' },
+            { role: 'hide' },
+            { role: 'hideOthers' },
+            { role: 'unhide' },
+            { type: 'separator' },
+            { role: 'quit' },
+          ],
+        },
+        { role: 'fileMenu' },
+        { role: 'editMenu' },
+        { role: 'windowMenu' },
+      ])
+    )
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
     win.on('focus', () => {
       if (!win.isAlwaysOnTop()) win.setAlwaysOnTop(true)
@@ -349,6 +423,8 @@ async function start() {
       settings: () => void open('settings'),
       test: testBar,
     })
+    platform.onTeamsChange = (active) => floating?.foreground(active)
+    win.on('hide', () => floating?.wake())
   }
   try {
     bind(store.settings.shortcut)
@@ -372,7 +448,11 @@ function updateTray() {
         click: (item) => {
           try {
             store.save({ ...store.settings, floating: item.checked })
-            if (!item.checked) floating?.hide()
+            if (!item.checked) {
+              floating?.hide()
+              platform.clear()
+            }
+            floating?.wake()
           } catch {
             item.checked = store.settings.floating
           }

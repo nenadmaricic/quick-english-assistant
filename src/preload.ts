@@ -7,7 +7,7 @@ const invoke = async (name: string, ...args: unknown[]) => {
 }
 const api: Api = {
   mac: process.platform === 'darwin',
-  catalog: (r) => invoke('catalog', r),
+  catalog: (r, early) => invoke('catalog', r, early),
   save: (s) => invoke('save', s),
   connect: (op, k) => invoke('connect', op, k),
   macAccess: (action) => invoke('macAccess', action),
@@ -16,6 +16,9 @@ const api: Api = {
   close: () => invoke('close'),
   copy: (t) => invoke('copy', t),
   replace: (id, t) => invoke('replace', id, t),
+  onCapturing: (fn) => {
+    ipcRenderer.on('capturing', () => fn())
+  },
   onOpen: (fn) => {
     ipcRenderer.on('open', (_, data) => fn(data))
   },

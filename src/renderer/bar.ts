@@ -2,11 +2,13 @@ import type { BarChoice, BarMenu } from '../shared'
 const api = (
   window as typeof window & {
     quickBar: {
+      mac: boolean
       send: (name: string, choice?: BarChoice) => void
       listen: (cb: (menu: BarMenu | null | false) => void) => void
     }
   }
 ).quickBar
+document.documentElement.classList.toggle('mac', api.mac)
 const $ = (id: string) => document.getElementById(id)!
 const main = document.querySelector('main')!
 const icons = ($('icons') as HTMLTemplateElement).content.querySelectorAll('svg')

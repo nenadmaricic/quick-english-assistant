@@ -504,3 +504,28 @@ input[type='checkbox'] {
   color: var(--muted);
   font-size: 12px;
 }
+#capturing {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: #f5f6fa;
+  color: var(--accent);
+  font-weight: 550;
+}
+#capturing::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid #dedbf9;
+  border-top-color: currentColor;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #capturing::before {
+    animation: spin 0.8s linear infinite;
+  }
+}

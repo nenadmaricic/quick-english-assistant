@@ -22,7 +22,14 @@ static id attribute(id element, CFStringRef key){
     return CFBridgingRelease(value);
 }
 static void pauseFor(double seconds){
+    // When a command runs on the main queue, a nested run loop with no
+    // sources may exit immediately. Pump events when available, then wait
+    // out the remaining interval using a monotonic clock.
+    const double deadline=NSProcessInfo.processInfo.systemUptime+seconds;
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+    double remaining;
+    while((remaining=deadline-NSProcessInfo.processInfo.systemUptime)>0)
+        [NSThread sleepForTimeInterval:remaining];
 }
 static bool activeSource(){
     return app && !app.terminated && [app isEqual:NSWorkspace.sharedWorkspace.frontmostApplication]
@@ -61,9 +68,16 @@ static id fullRange(CFIndex length){
     CFRange full=CFRangeMake(0,length);
     return CFBridgingRelease(AXValueCreate(kAXValueTypeCFRange,&full));
 }
+// A contenteditable field may expose just its zero-width caret marker via AX.
+// Never strip characters from a real message or expand a nonempty selection.
+static bool markerOnly(NSString *value){
+    if(!value.length) return false;
+    NSCharacterSet *markers=[NSCharacterSet characterSetWithCharactersInString:@"\u200B\uFEFF"];
+    return ![value stringByTrimmingCharactersInSet:markers].length;
+}
 static NSString *draftValue(){
     id value=attribute(field,kAXValueAttribute);
-    if([value isKindOfClass:NSString.class] && [value length]) return value;
+    if([value isKindOfClass:NSString.class] && [value length] && !markerOnly(value)) return value;
     id count=attribute(field,kAXNumberOfCharactersAttribute);
     if(![count isKindOfClass:NSNumber.class] || [count integerValue]<=0 || [count integerValue]>20000) return nil;
     return textForRange(field,fullRange([count integerValue]));
@@ -195,7 +209,13 @@ static NSString *copySelection(NSPasteboard *board, bool (^stillFocused)(), bool
     NSInteger before=board.changeCount;
     NSArray *backup=snapshot(board);
     if(!backup || !stillFocused() || before!=board.changeCount || !sendCopy()) return nil;
-    for(int i=0;i<polls && board.changeCount==before;i++) pauseFor(0.015);
+    // Use an elapsed-time budget so a slow poll does not extend the timeout.
+    const double deadline=NSProcessInfo.processInfo.systemUptime+polls*0.015;
+    while(board.changeCount==before){
+        const double remaining=deadline-NSProcessInfo.processInfo.systemUptime;
+        if(remaining<=0) break;
+        pauseFor(MIN(0.015,remaining));
+    }
     NSInteger owned=board.changeCount;
     if(owned==before){
         if(empty) *empty=stillFocused();
@@ -211,6 +231,7 @@ static NSString *copySelection(NSPasteboard *board, bool (^stillFocused)(), bool
     }
     return value;
 }
+static constexpr int initialCopyPolls=32;
 static NSString *teamsSelection(bool *empty=nullptr, int polls=60){
     if(!teams() || !activeSource()) return nil;
     for(int i=0;i<70 && modifiersHeld();i++) pauseFor(0.015);
@@ -246,7 +267,7 @@ static void clearTarget(){copied=whole=selectedDraft=false;app=nil;field=nil;win
 // Never expand a known nonempty selection to the full draft if reading it failed.
 static NSString *captureText(NSString *selected, id range, bool inTeams,
                               NSString *(^copy)(bool *), NSString *(^readDraft)()){
-    if(selected.length){
+    if(selected.length && !(inTeams && collapsed(range) && markerOnly(selected))){
         copied=inTeams && (!range || collapsed(range));
         return selected;
     }
@@ -294,7 +315,7 @@ static NSString *readFocusedDraft(){
     bool canRead=editable();
     if(canRead){
         NSString *value=draftValue();
-        if(value.length) return value;
+        if(value.length && !markerOnly(value)) return value;
     }
     if(!teams() || !sameFocus()) return nil;
     id role=attribute(field,kAXRoleAttribute);
@@ -361,10 +382,29 @@ static NSDictionary *probe(bool unchanged){
     return @{@"anchor":@{@"id":anchorId,@"x":@(rect.origin.x),@"y":@(rect.origin.y),
         @"width":@(rect.size.width),@"height":@(rect.size.height),@"fallback":@(fallback)}};
 }
+// The helper sends only a Teams/non-Teams transition, never an app name.
+static void reportForeground(){
+    static int last=-1;
+    bool current=toolbarAllowed(NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier);
+    if(last==current) return;
+    last=current;
+    puts(current ? "{\"teamsActive\":true}" : "{\"teamsActive\":false}");
+    fflush(stdout);
+}
+static void watchForeground(){
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        [NSWorkspace.sharedWorkspace.notificationCenter
+            addObserverForName:NSWorkspaceDidActivateApplicationNotification object:nil
+            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){reportForeground();}];
+    });
+    reportForeground();
+}
 static NSDictionary *execute(NSDictionary *request){
     NSString *op=request[@"op"];
     if([op isEqual:@"clear"]){clearTarget();return @{};}
     if([op isEqual:@"permission"]) return @{@"trusted":AXIsProcessTrusted() ? @YES : @NO};
+    if([op isEqual:@"probe"]) watchForeground();
     if(!AXIsProcessTrusted())return error(@"macOS blocked selection access. Check Settings → Selection access, or paste with ⌘V.");
     bool inspecting=[op isEqual:@"probe"];
     if(inspecting || [op isEqual:@"capture"]){
@@ -374,6 +414,8 @@ static NSDictionary *execute(NSDictionary *request){
         clearTarget();
         pauseFor(0.001);
         app=NSWorkspace.sharedWorkspace.frontmostApplication;
+        if(!inspecting && app.processIdentifier==getppid())
+            return error(@"Quick English has focus. Click in your draft and press the shortcut again.");
         // Only the global shortcut can capture from other apps. Check before querying AX.
         if((inspecting || request[@"guard"]) && !toolbarAllowed(app.bundleIdentifier))
             return inspecting ? @{} : error(@"Switch back to Teams and choose the action again.");
@@ -395,7 +437,11 @@ static NSDictionary *execute(NSDictionary *request){
         if(request[@"guard"] && (!unchanged || ![request[@"guard"] isEqual:previous]))
             return error(@"Focus or selection changed. Choose the action again.");
         original=captureText(selectedText(field),selectionRange,teams(),
-            ^NSString *(bool *empty){ return teamsSelection(empty,32); },
+            ^NSString *(bool *empty){
+                // Teams can report a caret for a real selection. Give the initial
+                // Copy time to finish before trying to select the whole draft.
+                return teamsSelection(empty,initialCopyPolls);
+            },
             ^NSString *{ return readFocusedDraft(); });
         if(!original.length){
             if(teams()) return error(@"Couldn’t read the Teams draft. Click inside the message, or press ⌘A there before the shortcut.");
@@ -425,25 +471,32 @@ static NSDictionary *execute(NSDictionary *request){
     clearTarget();
     return @{};
 }
+// Keep the main run loop available for workspace notifications while stdin is idle.
 int main(){
     @autoreleasepool{
-        char *line=nullptr;
-        size_t size=0;
-        while(getline(&line,&size,stdin)>0){
-            @autoreleasepool{
-                NSDictionary *reply;
-                @try{
-                    NSData *bytes=[NSData dataWithBytes:line length:strlen(line)];
-                    reply=execute([NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil]);
-                }@catch(NSException *exception){
-                    clearTarget();reply=error(@"Accessibility unavailable. Use manual copy and paste.");
-                }
-                NSData *output=[NSJSONSerialization dataWithJSONObject:reply options:0 error:nil];
-                fwrite(output.bytes,1,output.length,stdout);
-                fputc('\n',stdout);fflush(stdout);
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+            char *line=nullptr;
+            size_t size=0;
+            while(getline(&line,&size,stdin)>0){
+                dispatch_sync(dispatch_get_main_queue(),^{
+                    @autoreleasepool{
+                        NSDictionary *reply;
+                        @try{
+                            NSData *bytes=[NSData dataWithBytes:line length:strlen(line)];
+                            reply=execute([NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil]);
+                        }@catch(NSException *exception){
+                            clearTarget();reply=error(@"Accessibility unavailable. Use manual copy and paste.");
+                        }
+                        NSData *output=[NSJSONSerialization dataWithJSONObject:reply options:0 error:nil];
+                        fwrite(output.bytes,1,output.length,stdout);
+                        fputc('\n',stdout);fflush(stdout);
+                    }
+                });
             }
-        }
-        free(line);
+            free(line);
+            dispatch_async(dispatch_get_main_queue(),^{ CFRunLoopStop(CFRunLoopGetMain()); });
+        });
+        CFRunLoopRun();
     }
     return 0;
 }

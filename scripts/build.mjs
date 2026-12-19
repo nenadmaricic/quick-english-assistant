@@ -15,6 +15,7 @@ for (const [page, style] of [
   writeFileSync('out/' + page + '.html', html)
   copyFileSync('src/renderer/' + style + '.css', 'out/' + style + '.css')
 }
+copyFileSync('src/renderer/mac.css', 'out/mac.css')
 const notices = ['lucide-static/LICENSE', 'jose/LICENSE.md', 'eventsource-parser/LICENSE']
 writeFileSync(
   'out/NOTICES.txt',
@@ -25,10 +26,25 @@ const svg =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect fill="#4b43c6" x="1" y="1" width="30" height="30" rx="8"/>' +
   glyph.replace('<svg', '<svg x="4" y="4"').replace('currentColor', 'white') +
   '</svg>'
+// A rounded macOS icon with a transparent safe area and a template menu bar glyph.
+const macIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="blue" x1="0" y1="0" x2=".3" y2="1">
+      <stop stop-color="#65caff"/><stop offset=".54" stop-color="#087dff"/><stop offset="1" stop-color="#094fd1"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#a2e4ff"/><stop offset="1" stop-color="#1251bc"/>
+    </linearGradient>
+    <path id="tile" d="M64 12 C86 12 97 12 106 21 S116 42 116 64 116 98 106 107 86 116 64 116 31 116 22 107 12 86 12 64 12 30 22 21 42 12 64 12Z"/>
+  </defs>
+  <use href="#tile" transform="translate(0 2)" fill="#051431" opacity=".16"/>
+  <use href="#tile" fill="url(#blue)" stroke="url(#rim)" stroke-width="1.4"/>
+  <g transform="translate(26 26) scale(3.15)">${glyph.replace('currentColor', 'white')}</g>
+</svg>`
 for (const [name, source, width] of [
   ['trayTemplate', glyph.replace('currentColor', 'black'), 18],
   ['tray', svg, 32],
-  ['icon', svg, 1024],
+  ['icon', target === 'darwin' ? macIcon : svg, 1024],
 ]) {
   writeFileSync(
     'out/' + name + '.png',

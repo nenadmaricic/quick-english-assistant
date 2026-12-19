@@ -29,6 +29,7 @@ const server = createServer(async (req, res) => {
   let body = ''
   for await (const chunk of req) body += chunk
   const job = JSON.parse(body)
+  assert.equal(job.stream, true)
   requests.push(job)
   const respond = () =>
     send({
@@ -38,8 +39,10 @@ const server = createServer(async (req, res) => {
           job.model === 'small' ? 'Can you check the MR by Friday?' : 'Could you review the MR by Friday?',
       },
     })
-  if (job.model === 'slow') setTimeout(respond, 1800)
-  else respond()
+  if (job.model === 'slow') {
+    res.write(JSON.stringify({ done: false, message: { content: 'Partial text' } }) + '\n')
+    setTimeout(respond, 1800)
+  } else respond()
 })
 server.listen(0, '127.0.0.1')
 await once(server, 'listening')
@@ -93,6 +96,9 @@ try {
   await p.click('#run')
   await p.waitForFunction(() => document.querySelector('#draft').readOnly)
   await p.waitForSelector('#progress')
+  await p.waitForFunction(() => document.querySelector('#draft').value === 'Partial text')
+  assert.ok(await p.isDisabled('#copy'))
+  assert.ok(await p.isDisabled('#replace'))
   await p.waitForFunction(() => document.querySelector('#elapsed').textContent === '1s')
   await p.screenshot({ path: 'out/progress-preview.png' })
   await pick('small')
@@ -149,7 +155,8 @@ try {
   }
   await p.check('#live')
   await p.fill('#delay', '350')
-  await p.screenshot({ path: 'out/settings-preview.png' })
+  await p.locator('.scroll').evaluate((e) => (e.scrollTop = 0))
+  await p.screenshot({ path: 'out/settings-preview.png', animations: 'disabled' })
   await p.fill('#custom', 'Review = Write a short code review.')
   await p.click('#save')
   await p.waitForSelector('#settings', { state: 'hidden' })
@@ -201,7 +208,16 @@ try {
   await openDraft('Možeš li da proveriš MR do petka?')
   await second.press('#original', mod + '+Enter')
   await second.waitForFunction(() => document.querySelector('#draft').value.startsWith('Can you'))
-  await second.screenshot({ path: 'out/teams-preview.png' })
+  await second.screenshot({ path: 'out/teams-preview.png', animations: 'disabled' })
+  if (process.platform === 'darwin') {
+    assert.equal(await second.isVisible('#close'), false)
+    await second.emulateMedia({ colorScheme: 'dark' })
+    await second.screenshot({ path: 'out/dark-preview.png', animations: 'disabled' })
+    await second.click('#model')
+    await second.screenshot({ path: 'out/picker-dark.png', animations: 'disabled' })
+    await second.press('#filter', 'Escape')
+    await second.emulateMedia({ colorScheme: 'light' })
+  }
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(390, 260))
   await second.waitForFunction(() => window.innerWidth === 390)
   assert.ok(
@@ -220,6 +236,7 @@ try {
       )
     })
   )
+  await second.screenshot({ path: 'out/small-preview.png', animations: 'disabled' })
   await second.fill('#draft', 'Edited by hand')
   assert.equal(await second.isEnabled('#replace'), true)
   assert.equal(await second.innerText('#replaceLabel'), 'Replace')
@@ -279,6 +296,10 @@ try {
     assert.equal(requests.at(-1).messages[1].content, normalized)
     assert.equal(await second.isEnabled('#replace'), !!data.target)
   }
+  await openDraft('Selected text')
+  await second.waitForFunction(() => document.querySelector('#draft').value.startsWith('Can you'))
+  assert.equal(requests.length, automatic + 4)
+  assert.match(await second.innerText('#status'), /Reused/)
   await second.click('#prior')
   await second.waitForTimeout(400)
   assert.equal(requests.length, automatic + 4)
@@ -334,6 +355,10 @@ try {
   await bar.click('#spark')
   await bar.waitForSelector('#models')
   await bar.screenshot({ path: 'out/bar-preview.png', omitBackground: true })
+  if (process.platform === 'darwin') {
+    await bar.emulateMedia({ colorScheme: 'dark' })
+    await bar.screenshot({ path: 'out/bar-dark.png', animations: 'disabled', omitBackground: true })
+  }
   assert.match(await bar.innerText('#model'), /small/)
   await bar.click('#models')
   await bar.getByText('Ollama · large').click()
@@ -355,11 +380,55 @@ try {
   await editor.waitForFunction(() => !document.querySelector('#draft').readOnly)
   assert.equal(requests.length, initial + 2)
   await editor.click('#preferences')
+  assert.match(
+    await editor.textContent('#timings'),
+    /Show editor \d+ ms .*Capture \d+ ms .*First text \d+ ms .*Total translation \d+ ms/
+  )
   assert.equal(await editor.isChecked('#floating'), true)
   await editor.uncheck('#floating')
   await editor.click('#save')
   await editor.waitForSelector('#settings', { state: 'hidden' })
   assert.equal(JSON.parse(readFileSync(join(dir, 'preferences.json'), 'utf8')).settings.floating, false)
+  // Exercise the shortcut IPC and the real capture/open sequence with a
+  // delayed stand-in for the native field, including the position change.
+  if (process.platform === 'darwin') {
+    await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/index.html'))
+      win.setPosition(25, 25)
+      win.webContents.send('shortcut')
+    })
+    await editor.waitForSelector('#capturing')
+    assert.deepEqual(
+      await app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()
+          .find((w) => w.webContents.getURL().endsWith('/index.html'))
+          .getPosition()
+      ),
+      [25, 25]
+    )
+    await editor.waitForFunction(
+      () =>
+        document.querySelector('#original').value === 'First line\nSecond line' &&
+        document.querySelector('#draft').value.startsWith('Can you')
+    )
+    await checkCaret(editor)
+    assert.equal(requests.at(-1).messages[1].content, 'First line\nSecond line')
+    assert.equal(await editor.isEnabled('#replace'), true)
+    const count = requests.length
+    await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/index.html'))
+      win.webContents.send('open', {
+        text: '',
+        source: 'Manual input',
+        captureMs: 321,
+        notice: 'Couldn’t read the Teams draft.',
+      })
+    })
+    await editor.waitForSelector('#status.error')
+    assert.equal(await editor.innerText('#source'), 'No text captured')
+    assert.equal(await editor.isEnabled('#replace'), false)
+    assert.equal(requests.length, count)
+  }
   console.log('Electron smoke passed with synthetic local models. No external requests.')
 } finally {
   if (app) await app.close().catch(() => {})

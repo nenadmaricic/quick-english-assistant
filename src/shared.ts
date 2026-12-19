@@ -46,6 +46,7 @@ export function customActions(raw: string) {
   return result
 }
 export type Catalog = {
+  partial?: boolean
   models: Model[]
   issues: Partial<Record<Provider, string>>
   account: string
@@ -61,6 +62,9 @@ export type BarMenu = {
   key: string
 }
 export type Capture = {
+  checkId?: number
+  visibleMs?: number
+  captureMs?: number
   choice?: BarChoice
   text: string
   source: string
@@ -68,7 +72,7 @@ export type Capture = {
   notice?: string
   settings?: boolean
 }
-export type Request = { key: string; action: string; text: string; id: string }
+export type Request = { checkId?: number; key: string; action: string; text: string; id: string }
 export type MacAccess = { app: string; pane: string; trusted: boolean; hostTrusted: boolean }
 export function accessHelp(info: MacAccess) {
   if (info.trusted)
@@ -90,7 +94,7 @@ export function accessHelp(info: MacAccess) {
 }
 export type Api = {
   mac: boolean
-  catalog: (refresh?: boolean) => Promise<Catalog>
+  catalog: (refresh?: boolean, early?: boolean) => Promise<Catalog>
   save: (data: Settings) => Promise<void>
   connect: (
     op: 'login' | 'logout' | 'new' | 'usage' | 'cancelLogin' | 'openai' | 'groq',
@@ -102,6 +106,7 @@ export type Api = {
   close: () => Promise<void>
   copy: (text: string) => Promise<void>
   replace: (target: string, text: string) => Promise<void>
+  onCapturing: (fn: () => void) => void
   onOpen: (fn: (data: Capture) => void) => void
   onFocusOriginal: (fn: () => void) => void
   onSettings: (fn: () => void) => void
