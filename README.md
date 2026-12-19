@@ -93,3 +93,7 @@ npm start
 The packaged Mac app launched, registered the default shortcut and discovered the installed Claude CLI. Automated tests use synthetic content. Live account approval, provider output quality and real-world selection replacement need validation. The Windows installer was built on macOS and has not been run on Windows.
 
 Before wider use, test TextEdit or Notepad, Teams, Outlook, Slack and Chrome on each available OS. Use unsent drafts. Check duplicate phrases in different fields, changed selection, permissions denied, clipboard changes, protected fields and Windows elevated targets. Verify that no message is sent. Test Latin and Cyrillic, mixed code, dates, links and negation. Record any applications requiring manual copy and paste.
+
+### Mac signing
+
+`npm run pack:mac` signs both the helper and the app. Set `QEA_MAC_IDENTITY` to a Keychain signing identity to use it. Otherwise this Mac creates a persistent local identity in `~/.config/quick-english-release/mac-signing.p12`. Keep the directory private and back it up securely. File permissions protect this key, the P12 transport password is public. A temporary build keychain is deleted after signing. The first switch from ad hoc signing may require renewing selection access. Keep using the same identity for updates. Local signing does not provide Apple notarization.
