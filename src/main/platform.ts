@@ -4,7 +4,26 @@ import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
 import type { Capture } from '../shared'
 
-type Reply = { text?: string; replace?: boolean; source?: string; error?: string }
+type Reply = {
+  text?: string
+  replace?: boolean
+  source?: string
+  error?: string
+  trusted?: boolean
+  copied?: boolean
+  whole?: boolean
+}
+
+export function macPrivacyPane(version: string) {
+  const [major, minor = 0] = version.split('.').map(Number)
+  const combined = major === 27 && minor < 3
+  // Starting with 27.3 the old anchor can open a different permission.
+  const split = major > 27 || (major === 27 && minor >= 3)
+  return {
+    name: combined ? 'Device Control and Data Access' : 'Accessibility',
+    url: 'x-apple.systempreferences:com.apple.preference.security' + (split ? '' : '?Privacy_Accessibility'),
+  }
+}
 export class Platform {
   private process?: ChildProcessWithoutNullStreams
   private pending?: (r: Reply) => void
@@ -50,8 +69,11 @@ export class Platform {
       child.stdin.write(JSON.stringify({ op, text }) + '\n')
     })
   }
+  warm() {
+    if (!this.process) this.start()
+  }
   async capture(): Promise<Capture> {
-    this.clear()
+    this.target = undefined
     const reply = await this.command('capture')
     if (!reply.text?.trim() || reply.text.length > 20000)
       throw Error('Select between 1 and 20,000 characters.')
@@ -60,7 +82,14 @@ export class Platform {
       text: reply.text,
       target: this.target,
       source: reply.source || 'Selection',
-      notice: this.target ? '' : 'Use Copy for this selection.',
+      review: !!(reply.whole || reply.copied),
+      notice: !this.target
+        ? 'Use Copy for this selection.'
+        : reply.whole
+          ? 'Review the entire draft before replacing it.'
+          : reply.copied
+            ? 'Teams selection will be checked before pasting.'
+            : '',
     }
   }
   async replace(id: string, text: string) {
@@ -73,7 +102,11 @@ export class Platform {
     }
   }
   async permission() {
-    await this.command('permission')
+    // Recheck permissions on a fresh process unless a replacement is pending.
+    if (!this.target && !this.pending) this.clear()
+    const { trusted } = await this.command('permission')
+    if (typeof trusted !== 'boolean') throw Error('Could not check macOS selection access.')
+    return trusted
   }
   clear() {
     this.pending?.({ error: 'Cancelled.' })

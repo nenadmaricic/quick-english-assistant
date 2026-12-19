@@ -10,8 +10,14 @@
 <header>
   <div class="logo">@icon(languages)</div>
   <strong>Quick English</strong>
-  <div class="space"></div>
+  <div class="row route">
+    <span id="destination"></span>
+    <button class="link" id="usage" title="Manage usage" aria-label="Manage usage" hidden>@icon(arrow-up-right)</button>
+    <button class="link" id="setup" hidden>Connect a provider @icon(arrow-right)</button>
+    <button class="link" id="favorite" aria-label="Make default" hidden>@icon(star)</button>
+  </div>
   <kbd id="shortcut"></kbd>
+  <button class="link" id="liveIndicator" hidden>@icon(zap) Live</button>
   <button class="icon" id="preferences" aria-label="Settings" title="Settings">@icon(settings)</button>
   <button class="icon" id="close" aria-label="Close" title="Close (Esc)">@icon(x)</button>
 </header>
@@ -20,9 +26,8 @@
     <label class="select">@icon(sparkles)<select id="action" aria-label="Action"></select>@icon(chevron-down)</label>
     <button id="model"><span id="modelName">Choose model</span><kbd id="pickerKey"></kbd>@icon(chevrons-up-down)</button>
   </div>
-  <div class="row route"><span id="destination">Choose where to process your text</span><button class="link" id="usage" hidden>Manage usage @icon(arrow-up-right)</button><button class="link" id="setup" hidden>Connect a provider @icon(arrow-right)</button><button class="link" id="favorite" hidden>@icon(star) Make default</button></div>
   <section class="panel original">
-    <div class="row label"><strong>Original</strong><span id="source"></span><div class="space"></div><span id="count">0 / 20,000</span></div>
+    <div class="row label"><strong>Original</strong><span id="source"></span><div class="space"></div><button id="prior" class="link" hidden>@icon(history) Previous draft</button><span id="count">0 / 20,000</span></div>
     <textarea id="original" maxlength="20000" aria-label="Original" placeholder="Type or paste a message in Serbian…"></textarea>
   </section>
   <section class="panel result">
@@ -31,13 +36,13 @@
       <button id="restore" class="link" title="Restore original in editor">@icon(rotate-ccw) Restore original</button>
     </div>
     <textarea id="draft" aria-label="Editable result" placeholder="Your translation will appear here." maxlength="60000"></textarea>
-    <div class="row"><span id="status" role="status"></span><div class="space"></div><button id="run" class="primary"><span>Translate</span>@icon(corner-down-left)</button></div>
+    <span id="status" role="status"></span>
   </section>
   <footer class="row">
-    <button id="cancel" class="plain">Cancel <kbd>Esc</kbd></button>
+    <button id="run" class="primary"><span>Translate</span><kbd id="runKey"></kbd></button>
     <div class="space"></div>
     <button id="copy">@icon(copy) Copy</button>
-    <button id="replace" class="ink">@icon(arrow-right-left) Replace</button>
+    <button id="replace" class="ink"><span id="replaceLabel">Replace</span> <kbd id="replaceKey"></kbd></button>
   </footer>
 </main>
 <dialog id="picker">
@@ -48,6 +53,27 @@
 <dialog id="settings">
   <div class="row heading"><h2>Settings</h2><div class="space"></div><button class="icon" id="dismiss" aria-label="Close settings">@icon(x)</button></div>
   <div class="scroll">
+    <h3>Editor</h3>
+    <div class="card">
+      <label class="row"><input type="checkbox" id="live"> Translate while typing in Original</label>
+      <label class="row">Pause before translating <input type="number" id="delay" min="300" max="5000" step="1" required> ms</label>
+      <p>Each pause sends the draft to the selected model and may count toward usage. Replace stays manual.</p>
+    </div>
+    <div class="card">
+      <label>Global shortcut<input id="hotkey" placeholder="Control+Shift+E"></label>
+      <div class="row"><span id="defaultName"></span><div class="space"></div><button class="link" id="unset">Clear default</button></div>
+      <label class="row"><input type="checkbox" id="auto"> Run on shortcut with my saved default</label>
+      <p>When enabled, a shortcut immediately sends the selected text to that provider.</p>
+    </div>
+    <div id="selectionAccess" class="card" hidden>
+      <div class="row"><strong>Selection access</strong><div class="space"></div><span id="accessStatus" role="status"></span></div>
+      <p id="accessHelp">Allow Quick English to read and replace selected text in other apps.</p>
+      <div class="row">
+        <button class="link" id="access">Open System Settings @icon(arrow-up-right)</button>
+        <button class="link" id="reveal">Show app in Finder</button>
+        <button class="link" id="checkAccess">@icon(refresh-cw) Check again</button>
+      </div>
+    </div>
     <h3>Connections</h3>
     <div class="card">
       <div class="row"><strong>ChatGPT</strong><span id="account"></span><div class="space"></div><button id="login">Continue with ChatGPT</button></div>
@@ -64,14 +90,6 @@
       <p>Keys are saved immediately using OS encryption. Check provider pricing before using these connections.</p>
       <div id="keys"></div>
     </details>
-    <h3>Editor</h3>
-    <div class="card">
-      <label>Global shortcut<input id="hotkey" placeholder="Control+Shift+E"></label>
-      <div class="row"><span id="defaultName"></span><div class="space"></div><button class="link" id="unset">Clear default</button></div>
-      <label class="row"><input type="checkbox" id="auto"> Run on shortcut with my saved default</label>
-      <p>When enabled, a shortcut immediately sends the selected text to that provider.</p>
-      <button class="link" id="access">Request macOS Accessibility access @icon(arrow-up-right)</button>
-    </div>
     <div class="card"><label>Custom prompts<textarea id="custom" placeholder="Code review = Rewrite as a friendly review comment in English."></textarea></label><p>One name = instruction per line.</p></div>
   </div>
   <div class="row bottom"><span id="feedback" role="status"></span><div class="space"></div><button id="save" class="primary">Save settings</button></div>

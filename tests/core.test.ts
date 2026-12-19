@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { customActions, modelKey, type Model, type Settings } from '../src/shared'
+import { accessHelp, customActions, modelKey, type Model, type Settings } from '../src/shared'
 import {
   choose,
+  claudeOutput,
   Generation,
   ollamaAdapter,
   preference,
@@ -11,11 +12,25 @@ import {
 } from '../src/main/providers'
 import { authorize, checkGrant } from '../src/main/auth'
 import { createHash } from 'node:crypto'
+import { macPrivacyPane, Platform } from '../src/main/platform'
 
 const model: Model = { account: 'local', provider: 'ollama', id: 'model', label: 'Model' }
+test('selection access reflects the running helper, even when an old app grant is visible', () => {
+  const info = {
+    app: 'Quick English Assistant.app',
+    pane: 'Device Control and Data Access',
+    trusted: false,
+    hostTrusted: false,
+  }
+  assert.match(accessHelp(info), /remove the old entry/)
+  assert.match(accessHelp({ ...info, hostTrusted: true }), /helper still lacks access/)
+  assert.match(accessHelp({ ...info, trusted: true }), /is enabled/)
+})
 const settings: Settings = {
   defaultKey: modelKey(model),
   auto: true,
+  live: false,
+  delay: 700,
   claude: false,
   alias: '',
   custom: '',
@@ -152,4 +167,63 @@ test('Ollama blocks remote metadata before sending user content', async (t) => {
     /local/
   )
   assert.deepEqual(urls, ['http://127.0.0.1:11434/api/show'])
+})
+
+test('macOS privacy links follow the 27.0 rename and 27.3 split', () => {
+  for (const version of ['27.0', '27.1.0', '27.2.1']) {
+    assert.equal(macPrivacyPane(version).name, 'Device Control and Data Access')
+    assert.match(macPrivacyPane(version).url, /\?Privacy_Accessibility$/)
+  }
+  assert.equal(macPrivacyPane('26.5').name, 'Accessibility')
+  assert.match(macPrivacyPane('26.5').url, /\?Privacy_Accessibility$/)
+  for (const version of ['27.3', '27.10', '28.0']) {
+    assert.equal(macPrivacyPane(version).name, 'Accessibility')
+    assert.equal(macPrivacyPane(version).url, 'x-apple.systempreferences:com.apple.preference.security')
+  }
+})
+
+test('Claude previews only text and requires a successful final response', () => {
+  const chunks: string[] = []
+  const stream = claudeOutput((s) => chunks.push(s))
+  for (const type of ['thinking_delta', 'text_delta'])
+    stream.line(
+      JSON.stringify({
+        type: 'stream_event',
+        event: { type: 'content_block_delta', delta: { type, text: 'preview' } },
+      })
+    )
+  stream.line(JSON.stringify({ type: 'assistant', message: 'ignored' }))
+  assert.deepEqual(chunks, ['preview'])
+  assert.equal(stream.result(), '')
+  stream.line(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'error' }))
+  assert.equal(stream.result(), '')
+  stream.line(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'final' }))
+  assert.equal(stream.result(), 'final')
+})
+
+test('verified Teams copies and whole drafts keep a one-use target and require review', async () => {
+  const platform = new Platform('')
+  let capture = { text: 'text', source: 'Microsoft Teams', copied: true, whole: false, replace: true }
+  const pastes: string[] = []
+  Object.defineProperty(platform, 'command', {
+    value: async (op: string, text: string) => {
+      if (op === 'capture') return capture
+      assert.equal(op, 'replace')
+      pastes.push(text)
+      return {}
+    },
+  })
+  const first = await platform.capture()
+  assert.ok(first.target)
+  assert.equal(first.review, true)
+  await platform.replace(first.target, 'reviewed')
+  await assert.rejects(platform.replace(first.target, 'second paste'), /expired/)
+  assert.deepEqual(pastes, ['reviewed'])
+  capture = { ...capture, copied: false, whole: true }
+  const whole = await platform.capture()
+  assert.ok(whole.target)
+  assert.equal(whole.review, true)
+  capture = { ...capture, replace: false }
+  assert.equal((await platform.capture()).target, undefined)
+  await assert.rejects(platform.replace(whole.target, 'stale'), /expired/)
 })

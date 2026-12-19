@@ -1,0 +1,141 @@
+// Exercise the production clipboard code on a private pasteboard, without
+// inspecting the user's clipboard or sending keys to their applications.
+#define main nativeBridgeMain
+#include "../native/mac.mm"
+#undef main
+#include <cassert>
+
+int main(){
+    @autoreleasepool{
+        NSPasteboard *board=[NSPasteboard pasteboardWithUniqueName];
+        auto focused=^bool{ return true; };
+        auto put=^bool(NSString *value){
+            [board clearContents];
+            return [board setString:value forType:NSPasteboardTypeString];
+        };
+        auto copy=^bool{ return put(@"Možeš li da proveriš MR?"); };
+        assert(put(@"Prior text"));
+        assert([board setString:@"<b>Prior text</b>" forType:NSPasteboardTypeHTML]);
+        assert([copySelection(board,focused,copy) isEqual:@"Možeš li da proveriš MR?"]);
+        assert([[board stringForType:NSPasteboardTypeString] isEqual:@"Prior text"]);
+        assert([[board stringForType:NSPasteboardTypeHTML] isEqual:@"<b>Prior text</b>"]);
+
+        // Exercise both halves of Teams revalidation without sending real key events.
+        __block int pastes=0;
+        auto deliver=^bool{
+            pastes++;
+            return [[board stringForType:NSPasteboardTypeString] isEqual:@"Translation"];
+        };
+        auto verify=^bool{
+            return [original isEqual:copySelection(board,focused,copy)];
+        };
+        original=@"Changed draft";
+        assert(!paste(board,@"Translation",verify,focused,deliver));
+        assert(pastes==0);
+        original=@"Možeš li da proveriš MR?";
+        __block int checks=0;
+        assert(!paste(board,@"Translation",verify,^bool{return ++checks==1;},deliver));
+        assert(pastes==0);
+        assert(paste(board,@"Translation",verify,focused,deliver));
+        assert(pastes==1);
+        assert([[board stringForType:NSPasteboardTypeString] isEqual:@"Prior text"]);
+        assert([[board stringForType:NSPasteboardTypeHTML] isEqual:@"<b>Prior text</b>"]);
+        CFRange caret=CFRangeMake(3,0), selected=CFRangeMake(3,2);
+        assert(collapsed(CFBridgingRelease(AXValueCreate(kAXValueTypeCFRange,&caret))));
+        assert(!collapsed(CFBridgingRelease(AXValueCreate(kAXValueTypeCFRange,&selected))));
+        assert(!collapsed(nil));
+        // Selection wins, even if Teams reports only a caret via accessibility.
+        id caretRange=CFBridgingRelease(AXValueCreate(kAXValueTypeCFRange,&caret));
+        id selection=CFBridgingRelease(AXValueCreate(kAXValueTypeCFRange,&selected));
+        __block int drafts=0;
+        auto draft=^NSString *{ drafts++; return @"first line\nsecond line"; };
+        auto fresh=^NSString *(bool *){ return @"second"; };
+        auto none=^NSString *(bool *empty){ *empty=true; return nil; };
+        auto failed=^NSString *(bool *){ return nil; };
+        clearTarget();
+        assert([captureText(@"first",nil,true,fresh,draft) isEqual:@"first"]);
+        assert(!whole && drafts==0);
+        clearTarget();
+        assert([captureText(nil,caretRange,true,fresh,draft) isEqual:@"second"]);
+        assert(copied && !whole && drafts==0);
+        clearTarget();
+        assert(!captureText(nil,selection,true,none,draft));
+        assert(!captureText(nil,nil,true,failed,draft));
+        assert(drafts==0);
+        for(id range in @[caretRange,NSNull.null]){
+            for(bool inTeams : {true,false}){
+                clearTarget();
+                assert([captureText(@"",range==NSNull.null?nil:range,inTeams,none,draft)
+                        isEqual:@"first line\nsecond line"]);
+                assert(whole && !copied);
+            }
+        }
+        assert(drafts==4);
+        clearTarget();
+        assert(!captureText(nil,caretRange,false,none,^NSString *{return nil;}));
+        assert(!whole);
+        // A Teams WebView that only supports keyboard access. Exercise the
+        // actual fallback with a private editor. No key is posted to an app.
+        [NSApplication sharedApplication];
+        NSTextView *editor=[[NSTextView alloc] initWithFrame:NSMakeRect(0,0,400,180)];
+        editor.string=@"Здраво 👋\nCan we meet tomorrow?";
+        auto move=^bool(CGKeyCode arrow,CGEventFlags flags){
+            if(flags==kCGEventFlagMaskShift && arrow==kVK_LeftArrow)
+                [editor moveLeftAndModifySelection:nil];
+            else if(flags==kCGEventFlagMaskShift && arrow==kVK_RightArrow)
+                [editor moveRightAndModifySelection:nil];
+            else if(flags==kCGEventFlagMaskCommand && arrow==kVK_UpArrow)
+                [editor moveToBeginningOfDocument:nil];
+            else if(flags==(kCGEventFlagMaskCommand|kCGEventFlagMaskShift) && arrow==kVK_DownArrow)
+                [editor moveToEndOfDocumentAndModifySelection:nil];
+            else return false;
+            return true;
+        };
+        auto read=^NSString *(bool *empty){
+            return copySelection(board,focused,^bool{
+                if(!editor.selectedRange.length) return true;
+                return put([editor.string substringWithRange:editor.selectedRange]);
+            },empty,1);
+        };
+        for(NSUInteger offset : {0UL,5UL,editor.string.length}){
+            editor.selectedRange=NSMakeRange(offset,0);
+            clearTarget();
+            NSString *captured=captureText(nil,nil,true,read,^NSString *{return keyboardDraft(move,read);});
+            assert(whole && [captured isEqual:editor.string]);
+            assert([[board stringForType:NSPasteboardTypeString] isEqual:@"Prior text"]);
+        }
+        editor.selectedRange=NSMakeRange(0,6);
+        clearTarget();
+        assert([captureText(nil,nil,true,read,^NSString *{assert(false);return nil;}) isEqual:@"Здраво"]);
+        assert(!whole && copied);
+        assert(!keyboardDraft(^bool(CGKeyCode,CGEventFlags){return false;},read));
+        assert(!keyboardDraft(move,fresh)); // More than one character fails the caret check.
+        editor.string=@"";
+        assert(!keyboardDraft(move,read));
+        clearTarget();
+        // No response to Copy must never import whatever was already there.
+        assert(!copySelection(board,focused,^bool{ return true; }));
+        assert([[board stringForType:NSPasteboardTypeString] isEqual:@"Prior text"]);
+        assert(!copySelection(board,^bool{ return false; },copy));
+        assert([[board stringForType:NSPasteboardTypeString] isEqual:@"Prior text"]);
+
+        // A subsequent clipboard writer has priority over our saved snapshot.
+        NSArray *saved=snapshot(board);
+        assert(copy());
+        NSInteger owned=board.changeCount;
+        assert(put(@"New content"));
+        restore(board,owned,saved);
+        assert([[board stringForType:NSPasteboardTypeString] isEqual:@"New content"]);
+
+        [board clearContents];
+        assert([copySelection(board,focused,copy) isEqual:@"Možeš li da proveriš MR?"]);
+        assert(!board.types.count);
+        assert(put(@"Concealed"));
+        assert([board setString:@"" forType:@"org.nspasteboard.ConcealedType"]);
+        assert(!copySelection(board,focused,copy));
+        assert([[board stringForType:NSPasteboardTypeString] isEqual:@"Concealed"]);
+        [board releaseGlobally];
+        puts("Private pasteboard tests passed");
+    }
+    return 0;
+}

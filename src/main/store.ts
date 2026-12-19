@@ -21,12 +21,15 @@ export class Store {
   private login?: AbortController
   private revision = 0
   private cache?: Catalog
+  private loading?: Promise<Catalog>
   settings: Settings = {
     shortcut: process.platform === 'darwin' ? 'Command+Option+E' : 'Control+Shift+E',
     custom: '',
     defaultKey: '',
     auto: false,
     recent: [],
+    live: false,
+    delay: 700,
     claude: false,
     alias: '',
   }
@@ -34,7 +37,7 @@ export class Store {
     if (existsSync(this.path)) {
       const data = JSON.parse(readFileSync(this.path, 'utf8'))
       this.host = data.host
-      this.settings = data.settings
+      this.settings = { ...this.settings, ...data.settings }
     } else this.save(this.settings)
     if (existsSync(this.secure))
       this.secrets = JSON.parse(safeStorage.decryptString(readFileSync(this.secure)))
@@ -47,6 +50,7 @@ export class Store {
   private invalidate() {
     this.revision++
     this.cache = undefined
+    this.loading = undefined
   }
   private write(data: Secrets) {
     if (!safeStorage.isEncryptionAvailable()) throw Error('System credential storage unavailable.')
@@ -125,6 +129,16 @@ export class Store {
   }
   async catalog(refresh = false): Promise<Catalog> {
     if (this.cache && !refresh) return { ...this.cache, settings: this.settings }
+    if (this.loading) return this.loading
+    const request = this.loadCatalog()
+    this.loading = request
+    try {
+      return await request
+    } finally {
+      if (this.loading === request) this.loading = undefined
+    }
+  }
+  private async loadCatalog(): Promise<Catalog> {
     const revision = this.revision
     const s = this.secrets.session
     const result: Catalog = {

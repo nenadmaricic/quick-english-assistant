@@ -10,6 +10,7 @@ const api: Api = {
   catalog: (r) => invoke('catalog', r),
   save: (s) => invoke('save', s),
   connect: (op, k) => invoke('connect', op, k),
+  macAccess: (action) => invoke('macAccess', action),
   run: (d) => invoke('run', d),
   stop: () => invoke('stop'),
   close: () => invoke('close'),

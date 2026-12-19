@@ -6,19 +6,34 @@ A menu bar and system tray translator for macOS and Windows. Translate Serbian b
 
 1. Open **Quick English Assistant.app** from **dist/mac-arm64**, or install **dist/Quick English Assistant Setup 0.1.0.exe** on Windows x64. These are local development builds. The Mac build has an ad hoc signature and no notarization. The Windows installer is unsigned.
 2. Click **Connect a provider** or the gear. Choose a connection below. No model needs to be installed for cloud use.
-3. Open **Choose model**. Search and select a model. Use **Make default** to remember that exact provider, account and model. Enabling automatic translation is a separate choice in Settings.
+3. Open **Choose model**. Search and select a model. Click the star (**Make default**) in the title bar to remember that exact provider, account and model. Enabling automatic translation is a separate choice in Settings.
 4. Try “Možeš li da proveriš MR do petka?” in the Original box and click **Translate**. Edit the result. To compare, choose a second model and run again. **Previous result** swaps back to your edited draft. Switching the model by itself never submits the message.
-5. Press Esc to hide the editor. For selection capture on macOS, use **Settings → Request macOS Accessibility access**, then allow the application or helper shown by macOS in Privacy & Security → Accessibility. Restart if prompted. Selection capture on Windows uses UI Automation with normal user privileges.
+5. For selection capture on macOS, go to **Settings → Selection access → Open System Settings**. In **Privacy & Security**, macOS 27.0–27.2 calls the pane **Device Control and Data Access**. Other versions may call it **Accessibility**. Turn on **Quick English Assistant.app** for the packaged build or **Electron.app** for `npm start`. If missing, use **+** and select the app shown by **Show app in Finder**. This is broad permission to control other apps. Prefer the packaged build, or use manual paste without granting access. Return to Settings and click **Check again**. If prompted, quit and reopen the same build. Windows uses UI Automation with normal user privileges. Close Settings and press Esc to hide the editor.
 6. Select a sentence in an unsent TextEdit or Notepad draft and use the global shortcut. Check the displayed source, provider and draft. **Replace** writes plain text, which may lose formatting, links and mentions. **Restore original** resets the editor only. For an already replaced selection, use Undo in the source app if available.
 
 | Action | macOS | Windows |
 | --- | --- | --- |
-| Capture selected text | ⌘⌥E | Ctrl+Shift+E |
+| Capture selection or supported draft | ⌘⌥E | Ctrl+Shift+E |
 | Search models | ⌘K | Ctrl+K |
 | Run or stop | ⌘Return | Ctrl+Enter |
+| Translate and replace, or replace with the current result | ⌘⇧Return | Ctrl+Shift+Enter |
 | Dismiss dialog or hide editor | Esc | Esc |
 
-A nonempty editor retains its draft when the global shortcut is pressed. Close it before capturing another message. To change the global shortcut, enter modifiers and a letter or digit in Settings, such as Command+Shift+J or Control+Alt+J. If a model disappears, refresh the picker and choose another. There is no automatic fallback. The tray menu reopens the editor and provides Quit.
+When the editor is already open, selecting text in another app and pressing the shortcut starts a new capture. **Previous draft** lets you recover the last message and your edits until you close the editor. Recovered drafts are Copy-only because their original selection may have changed. Close Settings before using the shortcut. The tray menu opens the editor for manual input and provides Quit.
+
+**Selection or whole draft** — Press the global shortcut in an unsent draft. Highlighted text takes priority. With just a caret, Quick English loads all lines of the focused editable field. Replace uses that same scope. Check the Original box before continuing. If the app hides its editing controls, select your text first. The assistant never selects an entire conversation to discover the draft.
+
+**Microsoft Teams on macOS** — Press and release ⌘⌥E in the compose box. If Teams hides the selection from accessibility, the assistant tries ⌘C and checks for fresh clipboard content. When Teams also hides the editor, Quick English checks for a caret by selecting one character with Shift and an arrow key. It then uses ⌘↑ and ⌘⇧↓ to select the draft. This can leave the draft highlighted in Teams. If the check fails, select the draft yourself and use the shortcut again. Whole drafts and Teams clipboard captures always wait for review, even with **Run on shortcut** enabled. Use **Run & replace** for one step or translate first and edit the result. Replace checks the source window, the field and range when available, and the source text. A clipboard capture requires a matching fresh Copy before paste. If Teams loses the selection, use **Copy** and paste manually. Check the unsent message before sending.
+
+**Live translation** — In **Settings → Editor** enable **Translate while typing in Original**. The delay defaults to 700 ms and accepts 300 to 5,000 ms. After a pause, the app sends the contents of Original to the selected model for the selected action. Further edits cancel the previous request. Earlier requests may still count toward usage. The app does not monitor typing in Teams. Live translation never replaces by itself.
+
+**Speed** — The helper starts before capture. The built-in Claude Opus and Sonnet aliases use low effort and show text as it arrives. Use a recent Claude Code CLI with streaming and effort support. For short messages, you can try Haiku via the model picker. A completed or edited result can be replaced without another model request. Press the combined shortcut during generation to replace once the current request succeeds. Editing Original or moving focus to another app cancels that pending replacement.
+
+To change the global shortcut, enter modifiers and a letter or digit in Settings, such as Command+Shift+J or Control+Alt+J. If a model disappears, refresh the picker and choose another. There is no automatic provider fallback.
+
+### macOS shows an enabled switch but selection is blocked
+
+The packaged local build is ad hoc signed. Rebuilding changes its signing identity. An enabled entry can refer to an older copy. Use **Settings → Selection access → Show app in Finder** to identify the exact bundle. Quit Quick English Assistant from the menu bar. In the macOS permission pane, select only the old Quick English Assistant entry, remove it with **−**, and add the current bundle with **+**. Reopen the same bundle from Finder and check **Selection access**. If it shows **Helper blocked**, macOS recognizes the app but its helper still cannot capture selections. Manual paste works independently of this permission.
 
 ## Connections
 
@@ -27,9 +42,9 @@ A nonempty editor retains its draft when the global shortcut is pressed. Close i
 - **Ollama** — Run Ollama on 127.0.0.1 port 11434, install a local model and refresh the picker. For local processing, enable [Ollama local-only mode](https://docs.ollama.com/faq) before use. The app filters known cloud entries and checks model metadata before sending the selection. It cannot verify the server's network settings.
 - **OpenAI API and Groq** — Optional, separately billed connections. Add a provider key under API keys. Model lists can include models with different capabilities. If one rejects a text request, choose a compatible chat model.
 
-**Privacy.** The chosen provider receives your source text and instructions when you run a command or opt into submission on shortcut. Only use approved providers for work messages. OS-protected encryption secures local credentials. Preferences, custom prompts, model IDs and recent choices are stored on disk. Do not put secrets in custom prompts. The app does not save message history. Clipboard managers and external providers have their own policies.
+**Privacy.** The chosen provider receives your source text and instructions when you run a command or opt into submission on shortcut or while typing. Only use approved providers for work messages. OS-protected encryption secures local credentials. Preferences, custom prompts, model IDs and recent choices are stored on disk. Do not put secrets in custom prompts. The app does not save message history. Clipboard managers and external providers have their own policies.
 
-**Selection limits.** No accessible selection means manual paste. Missing or changed target information means Copy only. Some applications expose limited accessibility data or lose selection on focus changes. During automated paste, leave the clipboard and source window alone. The helper attempts to restore the prior clipboard when still owned. Native paste events cannot prove the destination consumed the text. Check the draft after replacement. Copy explicitly changes the clipboard.
+**Selection limits.** If capture fails, paste manually. Missing or changed target information means Copy only. Some applications expose limited accessibility data or lose selection on focus changes. During automated paste, leave the clipboard and source window alone. The helper attempts to restore the prior clipboard when still owned. Native paste events cannot prove the destination consumed the text. Check the draft after replacement. Copy explicitly changes the clipboard.
 
 ## Development
 
@@ -43,6 +58,7 @@ npm start
 ~~~
 
 - **npm run typecheck** checks application and test TypeScript.
+- **npm run test:mac** checks native Copy fallback and restoration using a private macOS pasteboard.
 - **npm run smoke** opens Electron using a temporary profile and loopback model simulator. It checks draft recovery, cancellation, defaults, custom prompts and restart. It does not contact real providers.
 - **npm run pack:mac** builds and ad hoc signs an Apple Silicon app on macOS.
 - **npm run pack:win** builds the Windows x64 helper and NSIS installer. The build can also run on Apple Silicon with the .NET 10 SDK.

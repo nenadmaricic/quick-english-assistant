@@ -1,4 +1,5 @@
 import { createParser } from 'eventsource-parser'
+import { createInterface } from 'node:readline'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -141,7 +142,32 @@ function keyed(base: string): Adapter {
     },
   }
 }
-function cli(args: string[], signal: AbortSignal, input = ''): Promise<string> {
+// Only text deltas are previews. A successful result is required for Copy or Replace.
+export function claudeOutput(chunk: Job['chunk']) {
+  let result = ''
+  return {
+    line(line: string) {
+      let record
+      try {
+        record = JSON.parse(line)
+      } catch {
+        return
+      }
+      if (record?.type === 'stream_event' && record.event?.type === 'content_block_delta') {
+        const delta = record.event.delta
+        if (delta?.type === 'text_delta' && typeof delta.text === 'string') chunk(delta.text)
+      }
+      if (record?.type === 'result') {
+        result =
+          record.subtype === 'success' && !record.is_error && typeof record.result === 'string'
+            ? record.result
+            : ''
+      }
+    },
+    result: () => result,
+  }
+}
+function cli(args: string[], signal: AbortSignal, input = '', chunk?: Job['chunk']): Promise<string> {
   const name = process.platform === 'win32' ? 'claude.exe' : 'claude'
   const executable =
     [join(homedir(), '.local', 'bin', name), '/opt/homebrew/bin/claude', '/usr/local/bin/claude'].find(
@@ -155,15 +181,18 @@ function cli(args: string[], signal: AbortSignal, input = ''): Promise<string> {
     )
   )
   return new Promise((resolve, reject) => {
+    const output = chunk && claudeOutput(chunk)
     const child = execFile(
       executable,
       args,
       { env, cwd: tmpdir(), signal, windowsHide: true, maxBuffer: 1024 * 1024 },
       (e, out) => {
         if (e) reject(Error('Claude Code unavailable. Check installation, sign-in and plan limits.'))
-        else resolve(out)
+        else if (output && !output.result()) reject(Error('Claude did not finish. Check your plan or retry.'))
+        else resolve(output ? output.result() : out)
       }
     )
+    if (output && child.stdout) createInterface({ input: child.stdout }).on('line', output.line)
     child.stdin?.on('error', () => {}).end(input)
   })
 }
@@ -182,8 +211,8 @@ const claude: Adapter = {
       label: id,
     }))
   },
-  async generate(c, j) {
-    if ((await claudeIdentity(j.signal)) !== c.account) throw Error('Claude account changed. Refresh models.')
+  async generate(_, j) {
+    // Store.connection validates the signed-in account immediately before generation.
     return cli(
       [
         '--print',
@@ -196,13 +225,17 @@ const claude: Adapter = {
         '--strict-mcp-config',
         '--setting-sources',
         '',
+        ...(['opus', 'sonnet'].includes(j.model.id) ? ['--effort', 'low'] : []),
+        '--verbose',
+        '--include-partial-messages',
         '--output-format',
-        'text',
+        'stream-json',
         '--system-prompt',
         j.system,
       ],
       j.signal,
-      j.text
+      j.text,
+      j.chunk
     )
   },
 }

@@ -8,12 +8,14 @@ import {
   Menu,
   nativeImage,
   screen,
+  shell,
+  systemPreferences,
   Tray,
 } from 'electron'
-import { join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Store } from './store'
-import { Platform } from './platform'
+import { Platform, macPrivacyPane } from './platform'
 import { adapters, choose, Generation, preference, ollamaAdapter } from './providers'
 import { type Capture, type Settings, type Request, customActions, instruction } from '../shared'
 
@@ -54,7 +56,10 @@ else {
       app.quit()
     })
 }
+let preparing: AbortController | undefined
 function stop() {
+  preparing?.abort()
+  preparing = undefined
   epoch++
   generation.stop()
 }
@@ -63,6 +68,7 @@ function close() {
   stop()
   store.cancel()
   platform.clear()
+  platform.warm()
   win.hide()
   win.webContents.send('open', { source: '', text: '' })
 }
@@ -77,6 +83,7 @@ async function open(mode: 'manual' | 'capture' | 'settings' = 'manual', ready = 
   busy = true
   const data: Capture = { text: '', source: 'Manual input', settings: mode === 'settings' }
   if (mode === 'capture') {
+    stop()
     try {
       Object.assign(data, await platform.capture())
     } catch (e) {
@@ -88,8 +95,10 @@ async function open(mode: 'manual' | 'capture' | 'settings' = 'manual', ready = 
   const [w, h] = win.getSize()
   win.setPosition(Math.round(area.x + (area.width - w) / 2), Math.round(area.y + (area.height - h) / 2))
   win.webContents.send('open', data)
-  win.show()
-  win.focus()
+  if (!test) {
+    win.show()
+    win.focus()
+  }
   busy = false
 }
 function bind(shortcut: string) {
@@ -110,6 +119,10 @@ async function save(s: Settings) {
     typeof s.shortcut !== 'string' ||
     s.shortcut.length > 60 ||
     typeof s.auto !== 'boolean' ||
+    typeof s.live !== 'boolean' ||
+    !Number.isInteger(s.delay) ||
+    s.delay < 300 ||
+    s.delay > 5000 ||
     typeof s.claude !== 'boolean' ||
     typeof s.custom !== 'string' ||
     s.custom.length > 12000 ||
@@ -126,6 +139,8 @@ async function save(s: Settings) {
       custom: s.custom,
       alias: s.alias,
       auto: s.auto,
+      live: s.live,
+      delay: s.delay,
       defaultKey: s.defaultKey,
       claude: s.claude,
       recent: [],
@@ -151,12 +166,18 @@ async function run(r: Request) {
   const prompts = customActions(store.settings.custom)
   if (!Object.hasOwn(prompts, r.action)) throw Error('Unknown action.')
   const model = choose((await store.catalog()).models, r.key)
-  const c = await store.connection(model.provider, AbortSignal.timeout(12000))
+  if (version !== epoch) throw Error('Cancelled.')
+  const controller = (preparing = new AbortController())
+  const c = await store.connection(
+    model.provider,
+    AbortSignal.any([controller.signal, AbortSignal.timeout(12000)])
+  )
   if (c.account !== model.account || version !== epoch) throw Error('Cancelled. Check your model selection.')
-  store.save({
-    ...store.settings,
-    recent: [r.key, ...store.settings.recent.filter((k) => k !== r.key)].slice(0, 4),
-  })
+  if (store.settings.recent[0] !== r.key)
+    store.save({
+      ...store.settings,
+      recent: [r.key, ...store.settings.recent.filter((k) => k !== r.key)].slice(0, 4),
+    })
   return generation.start(adapters[model.provider], c, {
     model,
     system: instruction(prompts[r.action]),
@@ -168,7 +189,7 @@ async function run(r: Request) {
 }
 async function invoke(name: string, a: any, b: any) {
   if (name === 'catalog') return store.catalog(!!a)
-  if (!win.isVisible() || busy) throw Error('Window unavailable.')
+  if ((!test && !win.isVisible()) || busy) throw Error('Window unavailable.')
   switch (name) {
     case 'close':
       return close()
@@ -180,8 +201,28 @@ async function invoke(name: string, a: any, b: any) {
       return
     case 'stop':
       return stop()
+    case 'macAccess': {
+      if (!mac || !['check', 'open', 'reveal'].includes(a)) throw Error('Invalid permission action.')
+      const bundle = resolve(process.execPath, '../../..')
+      const pane = macPrivacyPane(process.getSystemVersion())
+      if (a !== 'check') {
+        win.setAlwaysOnTop(false)
+        try {
+          if (a === 'reveal') shell.showItemInFolder(bundle)
+          else await shell.openExternal(pane.url)
+        } catch {
+          win.setAlwaysOnTop(true)
+          throw Error('Open System Settings → Privacy & Security → ' + pane.name + ' manually.')
+        }
+      }
+      return {
+        app: basename(bundle),
+        pane: pane.name,
+        hostTrusted: systemPreferences.isTrustedAccessibilityClient(false),
+        trusted: await platform.permission(),
+      }
+    }
     case 'connect':
-      if (a === 'access' && mac) return platform.permission()
       if (a === 'cancelLogin' || a === 'usage') return store.connect(a)
       if (connecting) throw Error('Connection in progress.')
       stop()
@@ -208,7 +249,7 @@ async function invoke(name: string, a: any, b: any) {
       try {
         await platform.replace(a, b)
       } catch (e) {
-        win.show()
+        if (!test) win.show()
         throw e
       } finally {
         busy = false
@@ -220,19 +261,23 @@ async function invoke(name: string, a: any, b: any) {
 }
 async function start() {
   store = new Store()
+  platform.warm()
+  // Overlap provider discovery with creating the editor.
+  void store.catalog().catch(() => {})
   app.dock?.hide()
   win = new BrowserWindow({
-    width: 636,
-    height: 652,
-    minWidth: 535,
-    minHeight: 560,
+    width: 460,
+    height: 320,
+    minWidth: 390,
+    minHeight: 260,
     show: false,
     frame: false,
     alwaysOnTop: true,
     fullscreenable: false,
-    backgroundColor: '#f8f8f6',
+    backgroundColor: '#f5f6fa',
     title: 'Quick English Assistant',
     webPreferences: {
+      backgroundThrottling: !test,
       preload: join(__dirname, 'preload.cjs'),
       sandbox: true,
       contextIsolation: true,
@@ -241,7 +286,12 @@ async function start() {
       spellcheck: false,
     },
   })
-  if (mac) win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  if (mac) {
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    win.on('focus', () => {
+      if (!win.isAlwaysOnTop()) win.setAlwaysOnTop(true)
+    })
+  }
   win.on('close', (e) => {
     if (!quitting) {
       e.preventDefault()

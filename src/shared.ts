@@ -26,6 +26,8 @@ export type Settings = {
   custom: string
   defaultKey: string
   auto: boolean
+  live: boolean
+  delay: number
   recent: string[]
   claude: boolean
   alias: string
@@ -50,16 +52,43 @@ export type Catalog = {
   keys: string[]
   settings: Settings
 }
-export type Capture = { text: string; source: string; target?: string; notice?: string; settings?: boolean }
+export type Capture = {
+  text: string
+  source: string
+  target?: string
+  review?: boolean
+  notice?: string
+  settings?: boolean
+}
 export type Request = { key: string; action: string; text: string; id: string }
+export type MacAccess = { app: string; pane: string; trusted: boolean; hostTrusted: boolean }
+export function accessHelp(info: MacAccess) {
+  if (info.trusted)
+    return 'Selection access is enabled. Close the editor, select text in another app and press your shortcut.'
+  const path = 'Privacy & Security → ' + info.pane
+  if (info.hostTrusted)
+    return (
+      'macOS allows ' +
+      info.app +
+      ' but its selection helper still lacks access. Quit the app completely, reopen it and check again. You can also paste manually.'
+    )
+  return (
+    'In ' +
+    path +
+    ', enable ' +
+    info.app +
+    '. If it is already on after an update, remove the old entry with − and add this build with +. Use Show app in Finder to locate it. Quit and reopen the app, then check again.'
+  )
+}
 export type Api = {
   mac: boolean
   catalog: (refresh?: boolean) => Promise<Catalog>
   save: (data: Settings) => Promise<void>
   connect: (
-    op: 'login' | 'logout' | 'new' | 'usage' | 'access' | 'cancelLogin' | 'openai' | 'groq',
+    op: 'login' | 'logout' | 'new' | 'usage' | 'cancelLogin' | 'openai' | 'groq',
     key?: string
   ) => Promise<string>
+  macAccess: (action: 'check' | 'open' | 'reveal') => Promise<MacAccess>
   run: (data: Request) => Promise<string>
   stop: () => Promise<void>
   close: () => Promise<void>

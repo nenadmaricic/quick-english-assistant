@@ -6,6 +6,11 @@
 static NSRunningApplication *app;
 static id field, windowRef, selectionRange;
 static NSString *original;
+static bool copied, whole, selectedDraft;
+static bool teams(){return [app.bundleIdentifier isEqual:@"com.microsoft.teams2"];}
+static id rootElement(){
+    return CFBridgingRelease(AXUIElementCreateApplication(app.processIdentifier));
+}
 static NSDictionary *error(NSString *reason){return @{@"error":reason};}
 static id attribute(id element, CFStringRef key){
     if(!element) return nil;
@@ -16,100 +21,341 @@ static id attribute(id element, CFStringRef key){
 static void pauseFor(double seconds){
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
 }
-static id focused(){
-    if(!app || app.terminated || ![app isEqual:NSWorkspace.sharedWorkspace.frontmostApplication] || IsSecureEventInputEnabled()) return nil;
-    id root=CFBridgingRelease(AXUIElementCreateApplication(app.processIdentifier));
+static bool activeSource(){
+    return app && !app.terminated && [app isEqual:NSWorkspace.sharedWorkspace.frontmostApplication]
+        && !IsSecureEventInputEnabled();
+}
+static id focused(bool *protectedField=nullptr){
+    if(!activeSource()) return nil;
+    id root=rootElement();
     id element=attribute(root,kAXFocusedUIElementAttribute);
-    if(!attribute(element,kAXRoleAttribute)||[attribute(element,kAXSubroleAttribute) isEqual:@"AXSecureTextField"]) return nil;
+    // WebView2 may expose a container to the app and a textbox to the system.
+    if(teams() && (!element || [attribute(element,kAXRoleAttribute) isEqual:@"AXWebArea"] ||
+        [attribute(element,kAXRoleAttribute) isEqual:@"AXGroup"])){
+        id system=CFBridgingRelease(AXUIElementCreateSystemWide());
+        id focus=attribute(system,kAXFocusedUIElementAttribute);
+        pid_t pid=0;
+        if(focus && AXUIElementGetPid((__bridge AXUIElementRef)focus,&pid)==kAXErrorSuccess &&
+           pid==app.processIdentifier) element=focus;
+    }
+    if([attribute(element,kAXSubroleAttribute) isEqual:@"AXSecureTextField"]){
+        if(protectedField) *protectedField=true;
+        return nil;
+    }
+    if(!attribute(element,kAXRoleAttribute)) return nil;
     return element;
 }
-static NSString *selectedText(id element){
-    id value=attribute(element,kAXSelectedTextAttribute);
-    if([value isKindOfClass:NSString.class] && [value length]) return value;
-    if(!element || !selectionRange) return nil;
+static NSString *textForRange(id element, id range){
+    if(!element || !range) return nil;
     CFTypeRef result=nullptr;
     auto status=AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)element,
-        kAXStringForRangeParameterizedAttribute,(__bridge CFTypeRef)selectionRange,&result);
+        kAXStringForRangeParameterizedAttribute,(__bridge CFTypeRef)range,&result);
     if(status!=kAXErrorSuccess)return nil;
     id text=CFBridgingRelease(result);
     return [text isKindOfClass:NSString.class]?text:nil;
 }
-static bool same(){
-    id current=focused();
-    return [current isEqual:field] && [windowRef isEqual:attribute(current,kAXWindowAttribute)] &&
-        [selectionRange isEqual:attribute(current,kAXSelectedTextRangeAttribute)] &&
-        [original isEqual:selectedText(current)];
+static id fullRange(CFIndex length){
+    CFRange full=CFRangeMake(0,length);
+    return CFBridgingRelease(AXValueCreate(kAXValueTypeCFRange,&full));
 }
-static bool paste(NSString *text){
-    NSPasteboard *board=NSPasteboard.generalPasteboard;
-    NSInteger before=board.changeCount;
+static NSString *draftValue(){
+    id value=attribute(field,kAXValueAttribute);
+    if([value isKindOfClass:NSString.class] && [value length]) return value;
+    id count=attribute(field,kAXNumberOfCharactersAttribute);
+    if(![count isKindOfClass:NSNumber.class] || [count integerValue]<=0 || [count integerValue]>20000) return nil;
+    return textForRange(field,fullRange([count integerValue]));
+}
+static NSString *selectedText(id element){
+    id value=attribute(element,kAXSelectedTextAttribute);
+    if([value isKindOfClass:NSString.class] && [value length]) return value;
+    NSString *text=textForRange(element,selectionRange);
+    if(text.length || !selectionRange) return text;
+    // Some controls expose only a UTF-16 range and their full value.
+    CFRange range;
+    if(!AXValueGetValue((__bridge AXValueRef)selectionRange,kAXValueTypeCFRange,&range) ||
+       range.location<0 || range.length<=0) return nil;
+    id full=attribute(element,kAXValueAttribute);
+    if(![full isKindOfClass:NSString.class] || (NSUInteger)range.location>[full length] ||
+       (NSUInteger)range.length>[full length]-range.location) return nil;
+    return [full substringWithRange:NSMakeRange(range.location,range.length)];
+}
+static id sourceWindow(id element){
+    id window=attribute(element,kAXWindowAttribute)?:attribute(rootElement(),kAXFocusedWindowAttribute);
+    if(window || !teams()) return window;
+    // Some Teams builds expose neither the compose field nor its AX window.
+    // Match the frontmost visible Teams window by ID, without reading its title.
+    NSArray *windows=CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly|kCGWindowListExcludeDesktopElements,kCGNullWindowID));
+    for(NSDictionary *item in windows){
+        if([item[(__bridge NSString *)kCGWindowOwnerPID] intValue]==app.processIdentifier &&
+           [item[(__bridge NSString *)kCGWindowLayer] intValue]==0)
+            return item[(__bridge NSString *)kCGWindowNumber];
+    }
+    return nil;
+}
+static bool sameFocus(){
+    bool secure=false;
+    id current=focused(&secure);
+    return !secure && activeSource() && (field ? [current isEqual:field] : !current) &&
+        [windowRef isEqual:sourceWindow(current)];
+}
+static bool writable(id element,CFStringRef key){
+    Boolean allowed=false;
+    return element && AXUIElementIsAttributeSettable((__bridge AXUIElementRef)element,key,&allowed)==kAXErrorSuccess && allowed;
+}
+static bool collapsed(id range){
+    CFRange value;
+    auto ax=(__bridge AXValueRef)range;
+    return ax && AXValueGetValue(ax,kAXValueTypeCFRange,&value) && value.location>=0 && value.length==0;
+}
+static bool editable(){
+    if(!field || [attribute(field,kAXEnabledAttribute) isEqual:@NO]) return false;
+    id role=attribute(field,kAXRoleAttribute);
+    id flag=attribute(field,kAXIsEditableAttribute)?:attribute(field,CFSTR("AXEditable"));
+    if([flag isEqual:@NO]) return false;
+    bool textbox=[role isEqual:@"AXTextArea"] || [role isEqual:@"AXTextField"];
+    // A Teams web area can contain the entire conversation. Never select all there.
+    if([role isEqual:@"AXWebArea"]) return false;
+    if(!textbox && ![role isEqual:@"AXComboBox"]) return [flag isEqual:@YES] && writable(field,kAXValueAttribute);
+    return [flag isEqual:@YES] || writable(field,kAXValueAttribute) ||
+        writable(field,kAXSelectedTextAttribute) || (teams() && textbox);
+}
+static bool same(){
+    if(!sameFocus()) return false;
+    id range=attribute(field,kAXSelectedTextRangeAttribute);
+    if(copied) return !selectionRange || [selectionRange isEqual:range];
+    return [selectionRange isEqual:range] && [original isEqual:selectedText(field)];
+}
+static bool sendCommand(CGKeyCode key);
+static bool selectDraft(){
+    if(!sameFocus()) return false;
+    if(selectedDraft) return true; // The full selection must still match on a fresh Copy.
+    if(!editable() || ![original isEqual:draftValue()] || [attribute(field,kAXSelectedTextAttribute) length]) return false;
+    id current=attribute(field,kAXSelectedTextRangeAttribute);
+    if(selectionRange ? ![selectionRange isEqual:current] : current!=nil) return false;
+    if(!writable(field,kAXSelectedTextRangeAttribute)){
+        // Teams can expose a textbox value without a settable AX range.
+        // Only select inside that same editable control and verify the result via Copy.
+        if(!teams() || !sendCommand(kVK_ANSI_A)) return false;
+        copied=true;
+        pauseFor(0.035);
+        selectionRange=attribute(field,kAXSelectedTextRangeAttribute);
+        return true;
+    }
+    selectionRange=fullRange(original.length);
+    return AXUIElementSetAttributeValue((__bridge AXUIElementRef)field,kAXSelectedTextRangeAttribute,
+        (__bridge CFTypeRef)selectionRange)==kAXErrorSuccess;
+}
+static NSArray *snapshot(NSPasteboard *board){
     NSMutableArray *backup=[NSMutableArray array];
-    for(NSPasteboardItem *item in board.pasteboardItems){
+    NSArray *items=board.pasteboardItems;
+    if(!items || (board.types.count && !items.count)) return nil;
+    for(NSPasteboardItem *item in items){
+        if(!item.types.count) return nil;
         NSPasteboardItem *copy=[NSPasteboardItem new];
         for(NSString *type in item.types){
+            if([type isEqual:@"org.nspasteboard.ConcealedType"]) return nil;
             NSData *bytes=[item dataForType:type];
-            if(!bytes || ![copy setData:bytes forType:type]) return false;
+            if(!bytes || ![copy setData:bytes forType:type]) return nil;
         }
         [backup addObject:copy];
     }
-    if(before!=board.changeCount || !same()) return false;
+    return backup;
+}
+static void restore(NSPasteboard *board, NSInteger owned, NSArray *backup){
+    if(owned!=board.changeCount) return;
+    [board clearContents];
+    if(backup.count) [board writeObjects:backup];
+}
+static bool modifiersHeld(){
+    auto flags=kCGEventFlagMaskAlternate|kCGEventFlagMaskShift|kCGEventFlagMaskControl|kCGEventFlagMaskCommand;
+    return (CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState)&flags)!=0;
+}
+static bool sendKey(CGKeyCode key, CGEventFlags flags){
+    CGEventRef down=CGEventCreateKeyboardEvent(nullptr,key,true);
+    CGEventRef up=CGEventCreateKeyboardEvent(nullptr,key,false);
+    bool sent=down && up && activeSource() && !modifiersHeld();
+    if(sent){
+        for(auto event : {down,up}){
+            CGEventSetFlags(event,flags);
+            CGEventPostToPid(app.processIdentifier,event);
+        }
+    }
+    if(down) CFRelease(down);
+    if(up) CFRelease(up);
+    return sent;
+}
+static bool sendCommand(CGKeyCode key){return sendKey(key,kCGEventFlagMaskCommand);}
+// Teams sometimes exposes a web area without an AX selected text or range.
+// Only consume a new Copy result. Never use pre-existing clipboard text.
+static NSString *copySelection(NSPasteboard *board, bool (^stillFocused)(), bool (^sendCopy)(), bool *empty=nullptr, int polls=60){
+    NSInteger before=board.changeCount;
+    NSArray *backup=snapshot(board);
+    if(!backup || !stillFocused() || before!=board.changeCount || !sendCopy()) return nil;
+    for(int i=0;i<polls && board.changeCount==before;i++) pauseFor(0.015);
+    NSInteger owned=board.changeCount;
+    if(owned==before){
+        if(empty) *empty=stillFocused();
+        return nil;
+    }
+    NSString *value=nil;
+    @try {
+        value=[board stringForType:NSPasteboardTypeString];
+        if(owned!=board.changeCount || !stillFocused()) return nil;
+        if(empty && !value.length && (!board.types.count || value)) *empty=true;
+    } @finally {
+        restore(board,owned,backup);
+    }
+    return value;
+}
+static NSString *teamsSelection(bool *empty=nullptr, int polls=60){
+    if(!teams() || !activeSource()) return nil;
+    for(int i=0;i<70 && modifiersHeld();i++) pauseFor(0.015);
+    if(modifiersHeld()) return nil;
+    return copySelection(NSPasteboard.generalPasteboard, ^bool{
+        bool secure=false;
+        id now=focused(&secure);
+        return !secure && activeSource() && (!field || [field isEqual:now]);
+    }, ^bool{ return sendCommand(kVK_ANSI_C); },empty,polls);
+}
+// Only paste after a fresh Copy matches the exact text captured in Teams.
+// Check the destination again on both sides of the clipboard write.
+static bool paste(NSPasteboard *board, NSString *text, bool (^verify)(), bool (^stillSelected)(), bool (^sendPaste)()){
+    if(!verify()) return false;
+    NSInteger before=board.changeCount;
+    NSArray *backup=snapshot(board);
+    if(!backup || !stillSelected() || before!=board.changeCount) return false;
     NSInteger owned=[board clearContents];
     bool sent=false;
-    if([board setString:text forType:NSPasteboardTypeString]){
+    @try {
+        if(![board setString:text forType:NSPasteboardTypeString]) return false;
         owned=board.changeCount;
-        auto flags=kCGEventFlagMaskAlternate|kCGEventFlagMaskShift|kCGEventFlagMaskControl|kCGEventFlagMaskCommand;
-        CGEventRef down=CGEventCreateKeyboardEvent(nullptr,kVK_ANSI_V,true);
-        CGEventRef up=CGEventCreateKeyboardEvent(nullptr,kVK_ANSI_V,false);
-        if(down && up && same() && !(CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState)&flags)
-           && owned==board.changeCount){
-            for(auto event : {down,up}){
-                CGEventSetFlags(event,kCGEventFlagMaskCommand);
-                CGEventPostToPid(app.processIdentifier,event);
-            }
+        if(stillSelected() && owned==board.changeCount && sendPaste()){
             sent=true;
             pauseFor(0.65);
         }
-        if(down) CFRelease(down);
-        if(up) CFRelease(up);
-    }
-    if(owned==board.changeCount){
-        [board clearContents];
-        if(backup.count) [board writeObjects:backup];
+    } @finally {
+        restore(board,owned,backup);
     }
     return sent;
 }
-static void clearTarget(){app=nil;field=nil;windowRef=nil;selectionRange=nil;original=nil;}
+static void clearTarget(){copied=whole=selectedDraft=false;app=nil;field=nil;windowRef=nil;selectionRange=nil;original=nil;}
+// Never expand a known nonempty selection to the full draft if reading it failed.
+static NSString *captureText(NSString *selected, id range, bool inTeams,
+                              NSString *(^copy)(bool *), NSString *(^readDraft)()){
+    if(selected.length){
+        copied=inTeams && (!range || collapsed(range));
+        return selected;
+    }
+    bool empty=false;
+    if(inTeams){
+        NSString *text=copy(&empty);
+        if(text.length){
+            copied=true;
+            return text;
+        }
+    }
+    if(range && !collapsed(range)) return nil;
+    if(inTeams && !empty) return nil;
+    NSString *text=readDraft();
+    whole=text.length>0;
+    return text;
+}
+// An opaque Teams WebView is not itself a draft. Require fresh evidence of
+// a caret before using keyboard selection. Never use Select All on this path.
+static NSString *keyboardDraft(bool (^key)(CGKeyCode,CGEventFlags), NSString *(^read)(bool *)){
+    NSString *sample=nil;
+    for(CGKeyCode arrow : {kVK_LeftArrow,kVK_RightArrow}){
+        if(!key(arrow,kCGEventFlagMaskShift)) return nil;
+        bool empty=false;
+        sample=read(&empty);
+        if(sample.length) break;
+        if(!empty) return nil;
+    }
+    if(!sample.length || [sample rangeOfComposedCharacterSequenceAtIndex:0].length!=sample.length)
+        return nil;
+    // Move to the beginning of the editor, then extend to the end. Unlike
+    // Command+A these keys cannot select the page when there's no editing caret.
+    if(!key(kVK_UpArrow,kCGEventFlagMaskCommand) ||
+       !key(kVK_DownArrow,kCGEventFlagMaskCommand|kCGEventFlagMaskShift)) return nil;
+    NSString *text=read(nullptr);
+    return text.length && [text containsString:sample] ? text : nil;
+}
+static NSString *readFocusedDraft(){
+    if(!sameFocus()) return nil;
+    bool canRead=editable();
+    if(canRead){
+        NSString *value=draftValue();
+        if(value.length) return value;
+    }
+    if(!teams() || !sameFocus()) return nil;
+    id role=attribute(field,kAXRoleAttribute);
+    NSString *text=nil;
+    if(canRead && ([role isEqual:@"AXTextField"] || [role isEqual:@"AXTextArea"])){
+        if(!sendCommand(kVK_ANSI_A)) return nil;
+        pauseFor(0.035);
+        if(sameFocus()) text=teamsSelection();
+    }else if(!role || [@[@"AXWebArea",@"AXGroup",@"AXScrollArea",@"AXWindow",@"AXUnknown",
+                             @"AXTextArea",@"AXTextField",@"AXApplication"] containsObject:role]){
+        if([attribute(field,kAXEnabledAttribute) isEqual:@NO]) return nil;
+        text=keyboardDraft(^bool(CGKeyCode key,CGEventFlags flags){
+            if(!sameFocus() || !sendKey(key,flags)) return false;
+            pauseFor(0.035);
+            return true;
+        }, ^NSString *(bool *empty){
+            return sameFocus() ? teamsSelection(empty,empty ? 18 : 60) : nil;
+        });
+    }
+    if(!text.length || !sameFocus()) return nil;
+    copied=selectedDraft=true;
+    selectionRange=attribute(field,kAXSelectedTextRangeAttribute);
+    return text;
+}
 static NSDictionary *execute(NSDictionary *request){
     NSString *op=request[@"op"];
     if([op isEqual:@"clear"]){clearTarget();return @{};}
-    if([op isEqual:@"permission"]){
-        AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES});
-        return @{};
-    }
-    if(!AXIsProcessTrusted())return error(@"Enable Accessibility in Settings or paste your text here.");
+    if([op isEqual:@"permission"]) return @{@"trusted":AXIsProcessTrusted() ? @YES : @NO};
+    if(!AXIsProcessTrusted())return error(@"macOS blocked selection access. Check Settings → Selection access, or paste with ⌘V.");
     if([op isEqual:@"capture"]){
         clearTarget();
+        pauseFor(0.001);
         app=NSWorkspace.sharedWorkspace.frontmostApplication;
-        field=focused();
-        if(!field) return error(@"Cannot access the focused field. Paste your text here.");
-        windowRef=attribute(field,kAXWindowAttribute);
+        AXUIElementRef system=AXUIElementCreateSystemWide();
+        AXUIElementSetMessagingTimeout(system,0.25);
+        CFRelease(system);
+        bool secure=false;
+        field=focused(&secure);
+        if(secure || !activeSource()) return error(@"Protected input or focus changed. Select your text again.");
+        windowRef=sourceWindow(field);
         selectionRange=attribute(field,kAXSelectedTextRangeAttribute);
-        original=selectedText(field);
-        if(![original isKindOfClass:NSString.class]||!original.length) return error(@"No accessible selection. Paste your text here.");
-        return @{@"text":original,@"source":app.localizedName?:@"Mac", @"replace":@(same())};
+        original=captureText(selectedText(field),selectionRange,teams(),
+            ^NSString *(bool *empty){ return teamsSelection(empty,32); },
+            ^NSString *{ return readFocusedDraft(); });
+        if(!original.length){
+            if(teams()) return error(@"Couldn’t read the Teams draft. Click inside the message, or press ⌘A there before the shortcut.");
+            return error(@"No editable draft found. Select text first or paste it here.");
+        }
+        bool replace=whole ? sameFocus() && (teams() || writable(field,kAXSelectedTextRangeAttribute)) :
+            (copied || (selectionRange && !collapsed(selectionRange))) && same();
+        return @{@"text":original,@"source":app.localizedName?:@"Mac", @"replace":@(replace),
+                 @"copied":@(copied),@"whole":@(whole)};
     }
     NSString *text=request[@"text"];
     if(![op isEqual:@"replace"]|| !text.length || !original || app.terminated) return error(@"No active selection.");
     [app activateWithOptions:0];
-    for(int i=0;i<40 && !app.active;i++) pauseFor(0.025);
-    pauseFor(0.12);
-    if(!same()) return error(@"Selection changed. Use Copy or select the message again.");
+    pauseFor(0.025);
+    for(int i=0;i<60 && (!app.active || modifiersHeld());i++) pauseFor(0.02);
+    if(!activeSource() || modifiersHeld()) return error(@"Could not restore focus. Use Copy.");
+    if((whole && !selectDraft()) || !same())
+        return error(@"Selection changed. Use Copy or select the message again.");
     AXUIElementRef element=(__bridge AXUIElementRef)field;
-    Boolean writable=false;
-    if(AXUIElementIsAttributeSettable(element,kAXSelectedTextAttribute,&writable)==kAXErrorSuccess && writable){
+    if(!copied && writable(field,kAXSelectedTextAttribute)){
         if(AXUIElementSetAttributeValue(element,kAXSelectedTextAttribute,(__bridge CFStringRef)text)!=kAXErrorSuccess)
             return error(@"Write unconfirmed. Check the source before using Copy.");
-    }else if(!paste(text)) return error(@"Cannot safely paste. Use Copy.");
+    }else if(!paste(NSPasteboard.generalPasteboard,text,
+        ^bool{ return !copied || [original isEqual:teamsSelection()]; },
+        ^bool{ return same(); }, ^bool{ return sendCommand(kVK_ANSI_V); }))
+        return error(@"Could not verify the selection. Check the draft and use Copy.");
     clearTarget();
     return @{};
 }
@@ -133,4 +379,5 @@ int main(){
         }
         free(line);
     }
+    return 0;
 }

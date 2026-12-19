@@ -1,4 +1,13 @@
-import { type Api, type Capture, type Catalog, type Model, customActions, labels, modelKey } from '../shared'
+import {
+  type Api,
+  type Capture,
+  type Catalog,
+  type Model,
+  accessHelp,
+  customActions,
+  labels,
+  modelKey,
+} from '../shared'
 const api = (window as Window & typeof globalThis & { assistant: Api }).assistant
 const $ = <T extends HTMLElement = HTMLButtonElement>(id: string) => document.getElementById(id) as T
 const input = (id: string) => $<HTMLInputElement>(id)
@@ -9,19 +18,38 @@ const action = $<HTMLSelectElement>('action'),
   settings = $<HTMLDialogElement>('settings')
 const modifier = api.mac ? '⌘' : 'Ctrl+'
 $('pickerKey').textContent = modifier + 'K'
-$('run').title = modifier + 'Enter'
-$('access').hidden = !api.mac
+const combined = api.mac ? '⌘⇧↵' : 'Ctrl+Shift+Enter'
+$('runKey').textContent = api.mac ? '⌘↵' : 'Ctrl+Enter'
+$('replaceKey').textContent = combined
+$('run').title = 'Translate or stop · ' + modifier + 'Enter'
+$('selectionAccess').hidden = !api.mac
 let cat: Catalog,
   capture: Capture = { text: '', source: '' },
   key = '',
   session = 0,
   active = '',
   signing = false
+let debounce: ReturnType<typeof setTimeout> | undefined
+let received = false
+let replaceAfter = ''
+let stale = false
+let composing = false
+function cancelTimer() {
+  clearTimeout(debounce)
+  debounce = undefined
+}
 let clearDefault = false,
   cursor = 0,
   list: Model[] = []
 type Draft = { text: string; by: string }
 let last: Draft | undefined, pending: Draft | undefined
+type SessionDraft = { original: string; draft: Draft; last?: Draft; key: string; action: string }
+let prior: SessionDraft | undefined
+function saveDraft(): SessionDraft | undefined {
+  const draft = pending ?? result()
+  if (!original.value && !draft.text && !last) return
+  return { original: original.value, draft, last, key, action: action.value }
+}
 function report(message = '', error = false) {
   const target = $(settings.open ? 'feedback' : 'status')
   target.textContent = message
@@ -43,9 +71,16 @@ function display(value: Draft) {
   draft.value = value.text
   $('attribution').textContent = value.by
 }
+function readyToReplace() {
+  return !stale && !active && !!draft.value.trim()
+}
 function update() {
   const model = current(),
     running = !!active
+  $('liveIndicator').hidden = !cat?.settings.live
+  $('liveIndicator').title = 'Translate as you type · ' + cat?.settings.delay + ' ms'
+  $('draft').classList.toggle('stale', stale && !running)
+  $('draft').setAttribute('aria-busy', String(running))
   const translate = action.value === 'Translate to English'
   $('modelName').textContent = model ? model.label : key ? 'Model unavailable' : 'Choose model'
   $('destination').textContent = model
@@ -56,11 +91,12 @@ function update() {
         openai: 'OpenAI API · separate billing',
         groq: 'Groq API · API key',
       }[model.provider]
-    : 'Choose a model before running'
+    : ''
+  $('destination').title = $('destination').textContent
   $('usage').hidden = model?.provider !== 'chatgpt'
   $('setup').hidden = !!model || !cat
   $('favorite').hidden = !model || cat.settings.defaultKey === key
-  $('favorite').title = 'Remember this model across launches'
+  $('favorite').title = 'Make default · Remember this model across launches'
   $('count').textContent = original.value.length.toLocaleString() + ' / 20,000'
   $('resultTitle').textContent = translate ? 'English' : 'Result'
   draft.placeholder = translate
@@ -69,15 +105,19 @@ function update() {
   draft.readOnly = running
   $('run').querySelector('span')!.textContent = running ? 'Stop' : translate ? 'Translate' : 'Run'
   $('run').disabled = !running && !original.value.trim()
-  $('replace').disabled = running || !capture.target || !draft.value.trim()
+  $('replaceLabel').textContent = capture.target && !readyToReplace() ? 'Run & replace' : 'Replace'
+  $('replace').disabled = running || !capture.target || (!readyToReplace() && !original.value.trim())
   $('replace').title = capture.target
-    ? 'Replace selection with plain text. Formatting may change.'
+    ? combined + ' · Translate if needed and replace as plain text. Formatting may change.'
     : 'Use the global shortcut with a supported text selection.'
   $('copy').disabled = running || !draft.value.trim()
   $('restore').disabled = !original.value
   $('previous').hidden = running || !last
+  $('prior').hidden = running || !prior
 }
 function stop() {
+  cancelTimer()
+  replaceAfter = ''
   if (!active) return
   active = ''
   void api.stop().catch(failure)
@@ -107,7 +147,25 @@ async function refresh(force = false) {
   if (picker.open) choices()
   if (settings.open) connections()
 }
-async function run() {
+async function replace() {
+  if (!capture.target || !readyToReplace()) return
+  cancelTimer()
+  const id = capture.target
+  capture.target = undefined
+  update()
+  await api.replace(id, draft.value)
+}
+async function run(combine = false, background = false) {
+  cancelTimer()
+  if (combine) {
+    if (!capture.target) return report('Open a draft with the global shortcut to replace it.', true)
+    if (active) {
+      replaceAfter = active
+      report('Will replace when ready. Esc cancels.')
+      return
+    }
+    if (readyToReplace()) return replace()
+  }
   if (active) {
     stop()
     return
@@ -119,22 +177,31 @@ async function run() {
   }
   if (!original.value.trim()) return
   const id = (active = crypto.randomUUID())
+  replaceAfter = combine ? id : ''
   pending = result()
-  display({ text: '', by: model.label })
+  received = false
+  if (!background) display({ text: '', by: model.label })
   update()
-  report('Working…')
+  report(combine ? 'Will replace when ready. Esc cancels.' : 'Working…')
   try {
     const response = await api.run({ id, action: action.value, text: original.value, key })
     if (active !== id) return
     if (pending?.text) last = pending
+    stale = false
     display({ text: response, by: model.label })
-    report()
-    draft.focus()
+    report(
+      !capture.target && capture.source && capture.source !== 'Manual input'
+        ? 'No active target. Copy to paste manually.'
+        : ''
+    )
+    if (!background && !picker.open) draft.focus()
     cat.settings.recent = [key, ...cat.settings.recent.filter((k) => k !== key)].slice(0, 4)
   } catch (e) {
     if (active !== id) return
+    replaceAfter = ''
     if (pending) display(pending)
     failure(e)
+    return
   } finally {
     if (active === id) {
       active = ''
@@ -142,47 +209,89 @@ async function run() {
       update()
     }
   }
+  if (replaceAfter === id) {
+    replaceAfter = ''
+    await replace()
+  }
 }
 api.onChunk((id, delta) => {
-  if (active === id) draft.value += delta
+  if (active !== id) return
+  if (!received) display({ text: '', by: current()?.label ?? '' })
+  received = true
+  draft.value += delta
 })
 api.onSettings(() => {
   if (!settings.open) showSettings()
 })
-api.onShortcut(() => !settings.open && !picker.open && !original.value && !draft.value && !active)
+api.onShortcut(() => {
+  if (settings.open) report('Close Settings before capturing a new selection.')
+  return !settings.open
+})
 api.onOpen(async (data) => {
+  cancelTimer()
+  replaceAfter = ''
+  stale = composing = false
   const n = ++session
+  prior = data.source ? (saveDraft() ?? prior) : undefined
   active = ''
   pending = last = undefined
-  key = ''
+  key = cat?.settings.defaultKey ?? ''
   picker.close()
   settings.close()
   capture = data
   original.value = data.text
-  original.readOnly = !!data.text
+  original.focus()
   display({ text: '', by: '' })
   $('source').textContent = data.source
   report(data.notice || '')
   action.selectedIndex = 0
   update()
   if (!data.source) return
+  if (!cat) $('modelName').textContent = 'Loading models…'
   try {
     const next = await api.catalog()
     if (session !== n) return
     key = next.settings.defaultKey
     syncCatalog(next)
-    if (key && !current()) report('Saved model unavailable. Refresh or choose another.', true)
+    if (key && !current() && !data.notice) report('Saved model unavailable. Refresh or choose another.', true)
     if (data.settings) showSettings()
-    else if (data.target && current() && next.settings.auto) await run()
-    else if (!data.text) original.focus()
-    else $('run').focus()
+    else if (
+      data.target &&
+      !data.review &&
+      current() &&
+      next.settings.auto &&
+      original.value === data.text &&
+      !active &&
+      !debounce
+    )
+      await run()
   } catch (e) {
     failure(e)
   }
 })
+click('prior', () => {
+  if (!prior || active) return
+  cancelTimer()
+  stale = false
+  const saved = prior
+  prior = saveDraft()
+  // A different capture invalidates the old native target, even for identical text.
+  capture = { text: saved.original, source: 'Saved draft' }
+  $('source').textContent = capture.source
+  original.value = saved.original
+  original.readOnly = false
+  key = saved.key
+  action.value = saved.action
+  if (!action.value) action.selectedIndex = 0
+  last = saved.last
+  display(saved.draft)
+  report('Draft restored. Use Copy to paste it manually.')
+  update()
+})
 function select(model: Model) {
   if (modelKey(model) !== key) {
     stop()
+    stale = !!draft.value
     key = modelKey(model)
     report('')
   }
@@ -253,6 +362,8 @@ function choices() {
   highlight()
 }
 function showPicker() {
+  cancelTimer()
+  replaceAfter = ''
   if (!cat) return
   input('filter').value = ''
   picker.showModal()
@@ -325,6 +436,7 @@ function showSettings() {
   stop()
   picker.close()
   settings.showModal()
+  if (api.mac) void checkAccess('check').catch(failure)
   clearDefault = false
   report()
   const s = cat.settings
@@ -333,6 +445,8 @@ function showSettings() {
   input('claude').checked = s.claude
   input('alias').value = s.alias
   input('auto').checked = s.auto
+  input('live').checked = s.live
+  input('delay').value = String(s.delay)
   const def = cat.models.find((m) => modelKey(m) === s.defaultKey)
   $('defaultName').textContent = def
     ? 'Default · ' + labels[def.provider] + ' / ' + def.label
@@ -372,9 +486,23 @@ click('newAccount', () => login('new'))
 click('logout', () => login('logout'))
 click('usage', () => api.connect('usage'))
 click('usageSettings', () => api.connect('usage'))
-click('access', async () => {
-  await api.connect('access')
-  report('Allow the app in Privacy & Security → Accessibility, then retry the shortcut.')
+async function checkAccess(action: 'open' | 'check' | 'reveal') {
+  const status = $('accessStatus')
+  status.textContent = 'Checking…'
+  try {
+    const info = await api.macAccess(action)
+    status.textContent = info.trusted ? 'Allowed' : info.hostTrusted ? 'Helper blocked' : 'Not enabled'
+    $('accessHelp').textContent = accessHelp(info)
+  } catch (error) {
+    status.textContent = 'Could not verify'
+    throw error
+  }
+}
+click('access', () => checkAccess('open'))
+click('reveal', () => checkAccess('reveal'))
+click('checkAccess', () => checkAccess('check'))
+window.addEventListener('focus', () => {
+  if (api.mac && settings.open) void checkAccess('check').catch(failure)
 })
 click('preferences', showSettings)
 click('setup', showSettings)
@@ -387,12 +515,17 @@ click('dismiss', () => settings.close())
 click('save', async () => {
   if (signing) return
   const s = cat.settings
+  if (!input('delay').reportValidity() || !input('delay').value)
+    return report('Choose a delay between 300 and 5,000 ms.', true)
+  if (input('custom').value !== s.custom && draft.value) stale = true
   await api.save({
     ...s,
     shortcut: input('hotkey').value.trim(),
     custom: input('custom').value,
     defaultKey: clearDefault ? '' : s.defaultKey,
     auto: input('auto').checked,
+    live: input('live').checked,
+    delay: input('delay').valueAsNumber,
     claude: input('claude').checked,
     alias: input('alias').value.trim(),
   })
@@ -401,10 +534,14 @@ click('save', async () => {
   report('Settings saved.')
 })
 click('run', run)
-click('cancel', () => api.close())
-click('close', () => api.close())
+click('liveIndicator', showSettings)
+click('close', () => {
+  stop()
+  return api.close()
+})
 click('restore', () => {
   stop()
+  stale = false
   if (draft.value) last = result()
   display({ text: original.value, by: 'Original' })
   report('Original restored in editor.')
@@ -412,6 +549,8 @@ click('restore', () => {
 })
 click('previous', () => {
   if (!last) return
+  cancelTimer()
+  stale = false
   const swap = result()
   display(last)
   last = swap
@@ -422,29 +561,58 @@ click('copy', async () => {
   await api.copy(draft.value)
   report('Copied.')
 })
-click('replace', async () => {
-  if (!capture.target) return
-  const id = capture.target
-  capture.target = undefined
-  update()
-  await api.replace(id, draft.value)
-})
-original.oninput = () => {
+click('replace', () => run(true))
+function changed() {
   stop()
+  stale = !!draft.value
+  report(stale ? 'Original changed. Translate again.' : '')
   update()
+  if (
+    composing ||
+    !cat?.settings.live ||
+    !current() ||
+    !original.value.trim() ||
+    picker.open ||
+    settings.open
+  )
+    return
+  debounce = setTimeout(() => {
+    debounce = undefined
+    void run(false, true).catch(failure)
+  }, cat.settings.delay)
 }
+original.addEventListener('compositionstart', () => {
+  composing = true
+  stop()
+})
+original.addEventListener('compositionend', () => {
+  composing = false
+  changed()
+})
+original.oninput = changed
 draft.oninput = () => {
+  cancelTimer()
+  stale = false
   report()
   update()
 }
 action.onchange = () => {
   stop()
+  stale = !!draft.value
   update()
 }
+window.addEventListener('blur', () => {
+  cancelTimer()
+  if (replaceAfter) {
+    replaceAfter = ''
+    report('Replacement cancelled. Review the result here.')
+  }
+})
 window.addEventListener('keydown', (e) => {
   if (settings.open || picker.open || e.isComposing) return
   if (e.key === 'Escape') {
     e.preventDefault()
+    stop()
     void api.close()
   } else if (api.mac ? e.metaKey : e.ctrlKey) {
     if (e.key.toLowerCase() === 'k') {
@@ -453,7 +621,7 @@ window.addEventListener('keydown', (e) => {
     }
     if (e.key === 'Enter') {
       e.preventDefault()
-      void run().catch(failure)
+      if (!e.repeat) void run(e.shiftKey).catch(failure)
     }
   }
 })

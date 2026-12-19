@@ -38,23 +38,46 @@ class Bridge
     static IntPtr hwnd;
     static AutomationElement? element;
     static TextPatternRange? range;
+    static bool whole;
     static string original = "";
     static object Error(string reason) => new { error = reason };
-    static void Clear() { hwnd = IntPtr.Zero; element = null; range = null; original = ""; }
-    static TextPatternRange? Selection(AutomationElement? field)
+    static void Clear() { whole = false; hwnd = IntPtr.Zero; element = null; range = null; original = ""; }
+    // An editor can return either no ranges or a single caret for no selection.
+    // Multiple ranges are a real selection and must never expand to the document.
+    static bool TrySelection(AutomationElement? field, out TextPatternRange? selected)
     {
+        selected = null;
         if (field == null || field.Current.IsPassword || !field.Current.IsEnabled ||
-           !field.TryGetCurrentPattern(TextPattern.Pattern, out var p)) return null;
+           !field.TryGetCurrentPattern(TextPattern.Pattern, out var p)) return false;
         var ranges = ((TextPattern)p).GetSelection();
-        return ranges.Length == 1 ? ranges[0] : null;
+        if (ranges.Length > 1) return false;
+        if (ranges.Length == 1) selected = ranges[0].Clone();
+        return true;
     }
+    static bool Empty(TextPatternRange? selected) => selected == null ||
+        selected.CompareEndpoints(TextPatternRangeEndpoint.Start, selected, TextPatternRangeEndpoint.End) == 0;
     static bool Same()
     {
-        if (hwnd == IntPtr.Zero || GetForegroundWindow() != hwnd || range == null || element == null) return false;
+        if (hwnd == IntPtr.Zero || GetForegroundWindow() != hwnd || element == null) return false;
         var focus = AutomationElement.FocusedElement;
-        if (focus == null || !Automation.Compare(element, focus)) return false;
-        var current = Selection(focus);
-        return current != null && range.Compare(current) && current.GetText(-1) == original;
+        if (focus == null || !Automation.Compare(element, focus) || !TrySelection(focus, out var current)) return false;
+        if (whole) return Empty(current) && EditableDraft()?.GetText(20001) == original;
+        return range != null && current != null && range.Compare(current) && current.GetText(20001) == original;
+    }
+    static TextPatternRange? EditableDraft()
+    {
+        if (element == null || element.Current.IsPassword || !element.Current.IsEnabled ||
+            !element.TryGetCurrentPattern(TextPattern.Pattern, out var pattern)) return null;
+        var type = element.Current.ControlType;
+        if (type != ControlType.Edit && type != ControlType.Document) return null;
+        var draft = ((TextPattern)pattern).DocumentRange;
+        // A read-only or mixed document may be a transcript, not the compose box.
+        var readOnly = draft.GetAttributeValue(TextPattern.IsReadOnlyAttribute);
+        if (readOnly is false) return draft;
+        if (type == ControlType.Edit && readOnly == AutomationElement.NotSupported &&
+            element.TryGetCurrentPattern(ValuePattern.Pattern, out var value) &&
+            !((ValuePattern)value).Current.IsReadOnly) return draft;
+        return null;
     }
     static bool Paste(string text)
     {
@@ -104,13 +127,24 @@ class Bridge
             using var process = Process.GetProcessById(pid);
             if (!StandardProcess(process)) return Error("Elevated or protected window. Use manual copy and paste.");
             element = AutomationElement.FocusedElement;
-            range = Selection(element)?.Clone();
-            if (range == null || (original = range.GetText(-1)).Length == 0) return Error("No accessible selection. Paste your text here.");
-            return new { text = original, source = process.ProcessName, replace = Same() };
+            if (!TrySelection(element, out range)) return Error("Select one passage or paste your text here.");
+            whole = Empty(range);
+            original = (whole ? EditableDraft() : range)?.GetText(20001) ?? "";
+            if (original.Length == 0) return Error("Select text or open an editable draft.");
+            return new { text = original, source = process.ProcessName, whole, replace = Same() };
         }
         if (op != "replace" || hwnd == IntPtr.Zero || !SetForegroundWindow(hwnd)) return Error("Cannot restore focus. Use Copy.");
-        Thread.Sleep(150);
+        for (int attempt = 0; attempt < 50 &&
+            (GetForegroundWindow() != hwnd || GetAsyncKeyState(16) < 0 || GetAsyncKeyState(17) < 0); attempt++)
+            Thread.Sleep(20);
         if (!Same()) return Error("Selection changed. Use Copy or select again.");
+        if (whole)
+        {
+            range = EditableDraft();
+            if (range == null || range.GetText(20001) != original) return Error("Draft changed. Use Copy.");
+            range.Select();
+            whole = false;
+        }
         string? text = request.GetProperty("text").GetString();
         if (string.IsNullOrEmpty(text) || !Paste(text)) return Error("Paste unavailable. Check the source and use Copy.");
         Clear();
