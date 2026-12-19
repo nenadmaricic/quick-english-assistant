@@ -164,9 +164,13 @@ class Bridge
     static object Probe(string? previous)
     {
         // Query only range geometry and control metadata, never draft text.
-        if (element == null || (Empty(range) && EditableDraft() == null)) return new { };
-        var bounds = range?.GetBoundingRectangles();
-        var rect = bounds is { Length: > 0 } ? bounds[^1] : element.Current.BoundingRectangle;
+        if (element == null) return new { };
+        bool editor = EditableDraft() != null;
+        if (Empty(range) && !editor) return new { };
+        var rect = element.Current.BoundingRectangle;
+        // Use the stable composer bounds even if UIA exposes a moving caret.
+        if ((!editor || rect.IsEmpty || rect.Height <= 0) && range?.GetBoundingRectangles() is { Length: > 0 } bounds)
+            rect = bounds[^1];
         if (rect.IsEmpty || rect.Height <= 0 || GetForegroundWindow() != hwnd) return new { };
         anchorId = previous ?? Guid.NewGuid().ToString();
         return new { anchor = new { id = anchorId, x = rect.X, y = rect.Y,

@@ -393,6 +393,10 @@ static NSDictionary *probe(bool unchanged){
         // attempting the keyboard/clipboard fallback until an action is chosen.
         if(!teams() || !opaqueTeamsField() || !frameOf(windowRef,&rect)) return @{};
         fallback=true;
+    }else if(editor){
+        // Anchor to the composer, not the moving caret beside the send controls.
+        if((!frameOf(field,&rect) || rect.size.height<=0 || rect.size.width<=0) && !rangeBounds(&rect))
+            return @{};
     }else if(!rangeBounds(&rect) && !frameOf(field,&rect)) return @{};
     if(rect.size.height<=0 || !activeSource()) return @{};
     if(!unchanged) anchorId=NSUUID.UUID.UUIDString;

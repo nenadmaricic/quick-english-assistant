@@ -30,7 +30,7 @@ Close the editor with Esc, then focus a draft or select text in the Microsoft Te
 
 Right-click the sparkle or click × to dismiss it for the current selection. To switch it off, use **Floating toolbar in Teams** in the tray while the editor is closed or **Settings → Editor → Show floating toolbar in Teams only**. When enabled, the helper checks the foreground app while the editor is hidden. It checks field focus, selection ranges and positions only in Teams. This check does not retrieve message text, send keys, use the clipboard or submit a request. Opening the menu and choosing a model do not submit the draft.
 
-Placement depends on accessibility support. When Teams on macOS only exposes its window, the button can appear at the lower edge even when the compose box is hidden. Some apps expose no usable position. Use the shortcut in those apps.
+The sparkle and menu prefer the space above the compose box, leaving room for formatting and send controls. If Teams on macOS exposes only its window, the sparkle sits along the right edge above the usual command row and can appear even when the compose box is hidden. Some apps expose no usable position. Use the shortcut in those apps.
 
 ## Writing preferences
 

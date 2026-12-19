@@ -10,16 +10,24 @@ export function placement(anchor: Anchor, area: Rect, width: number, height: num
     maxY = area.y + area.height - height - 4
   const right = anchor.x + anchor.width
   const bottom = anchor.y + anchor.height
-  let x = right - width + 6,
-    y = bottom + 5
+  // Keep the sparkle, menu and progress panel above the entire composer.
+  // Leave room for the formatting row, which may sit outside the text field.
+  const commands = 52
+  let x = right - width,
+    y = anchor.y - height - commands
   if (anchor.fallback || anchor.height > area.height / 2) {
+    // An opaque WebView gives us only the window. Keep its bottom strip
+    // free for the draft, attachments, formatting and send controls.
     x = right - width - 14
-    y = bottom - height - 56
-  } else if (y > maxY && anchor.y - height - 5 >= minY) {
-    y = anchor.y - height - 5
-  } else if (y > maxY) {
-    x = right + width + 6 <= area.x + area.width ? right + 6 : anchor.x - width - 6
-    y = anchor.y
+    y = Math.max(anchor.y + 8, bottom - height - 160)
+  } else if (y < minY) {
+    if (anchor.y - height - 6 >= minY) y = minY
+    else if (bottom + commands <= maxY) y = bottom + commands
+    else if (bottom + 6 <= maxY) y = maxY
+    else {
+      x = right + width + 6 <= area.x + area.width ? right + 6 : anchor.x - width - 6
+      y = anchor.y
+    }
   }
   return {
     x: Math.round(Math.max(minX, Math.min(x, maxX))),

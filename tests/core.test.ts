@@ -281,6 +281,25 @@ test('floating controls stay in the work area and clear the selection', () => {
     }
   }
 })
+test('Teams controls clear the command rows in normal, expanded and window-only layouts', () => {
+  const area = { x: -1440, y: 24, width: 1440, height: 900 }
+  const field = { id: 'field', x: -980, y: 782, width: 890, height: 50 }
+  const expanded = { ...field, y: 600, height: 232 }
+  const window = { ...field, x: -1280, y: 90, width: 1240, height: 780, fallback: true }
+  for (const [w, h] of [
+    [34, 34],
+    [232, 368],
+    [162, 39],
+  ]) {
+    for (const anchor of [field, expanded, window, { ...window, fallback: false }]) {
+      const rect = placement(anchor, area, w, h)
+      const commandTop = anchor.height > 450 ? window.y + window.height - 150 : anchor.y - 48
+      assert.ok(rect.y + h <= commandTop)
+      assert.ok(rect.y >= area.y && rect.x >= anchor.x && rect.x + w <= anchor.x + anchor.width)
+    }
+  }
+})
+
 test('toolbar observation asks only for geometry and passes the observed identity when capturing', async () => {
   const p = new Platform('')
   const calls: string[] = []
