@@ -110,6 +110,25 @@ int main(){
         // Selection wins, even if Teams reports only a caret via accessibility.
         id caretRange=CFBridgingRelease(AXValueCreate(kAXValueTypeCFRange,&caret));
         id selection=CFBridgingRelease(AXValueCreate(kAXValueTypeCFRange,&selected));
+        clearTarget();
+        original=@"Draft";
+        selectionRange=caretRange;
+        assert(unchangedDraft(@"Draft",nil,caretRange,true));
+        assert(unchangedDraft(@"Draft",@"\u200B",caretRange,true));
+        assert(!unchangedDraft(@"Draft",@"\u200B",caretRange,false));
+        assert(!unchangedDraft(@"Draft",@"D",caretRange,true));
+        assert(!unchangedDraft(@"Draft!",nil,caretRange,true));
+        assert(!unchangedDraft(@"Draft",nil,selection,true));
+        assert(!unchangedDraft(@"Draft",nil,nil,true));
+        // A successful Select All alone never authorizes a paste.
+        auto readSelected=^NSString *{return copySelection(board,focused,^bool{return put(@"Draft");});};
+        assert(!selectTeamsText(focused,^NSString *{return @"Other";},focused));
+        __block int focusChecks=0;
+        assert(!selectTeamsText(focused,readSelected,^bool{return ++focusChecks==1;}));
+        assert(!copied && selectionRange==caretRange);
+        assert(selectTeamsText(focused,readSelected,focused));
+        assert(copied && !selectionRange);
+        assert([[board stringForType:NSPasteboardTypeString] isEqual:@"Prior text"]);
         __block int drafts=0;
         auto draft=^NSString *{ drafts++; return @"first line\nsecond line"; };
         auto fresh=^NSString *(bool *){ return @"second"; };

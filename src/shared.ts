@@ -122,6 +122,7 @@ export type BarMenu = {
   key: string
 }
 export type Capture = {
+  recoveredResult?: string
   checkId?: number
   visibleMs?: number
   captureMs?: number

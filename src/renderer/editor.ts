@@ -329,7 +329,7 @@ api.onOpen(async (data) => {
   // Textareas normalize Windows line endings. Compare against what was loaded.
   const capturedText = original.value
   if (data.source && !data.settings) focusOriginal()
-  display({ text: '', by: '' })
+  display({ text: data.recoveredResult ?? '', by: '' })
   const failed = data.captureMs !== undefined && !capturedText.trim()
   $('source').textContent = failed
     ? 'No text captured'
@@ -371,6 +371,7 @@ api.onOpen(async (data) => {
     if (key && !current() && !data.notice) report('Saved model unavailable. Refresh or choose another.', true)
     if (data.settings) showSettings()
     else if (
+      !data.recoveredResult &&
       (data.choice || next.settings.auto) &&
       current() &&
       capturedText.trim() &&

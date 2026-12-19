@@ -51,7 +51,7 @@ if (test) {
   adapters.ollama = ollamaAdapter('http://127.0.0.1:' + Number(process.env.QEA_TEST_PORT))
   if (testBar) {
     const replacements: string[] = []
-    Object.assign(globalThis, { instantReplace, replacements })
+    Object.assign(globalThis, { instantReplace, replacements, platform, reviewInstant })
     platform.replace = async (target, text, instant) => {
       if (target === 'test-target' && instant) replacements.push(text)
     }
@@ -110,7 +110,11 @@ function close() {
   win.hide()
   win.webContents.send('open', { source: '', text: '' })
 }
-async function open(mode: 'manual' | 'capture' | 'settings' = 'manual', ready = false, request?: BarRequest) {
+async function open(
+  mode: 'manual' | 'capture' | 'settings' | 'review' = 'manual',
+  ready = false,
+  request?: BarRequest
+) {
   floating?.hide()
   if (busy) return
   if (win.isMinimized() && mode !== 'capture') win.restore()
@@ -132,7 +136,12 @@ async function open(mode: 'manual' | 'capture' | 'settings' = 'manual', ready = 
     else
       win.setPosition(Math.round(area.x + (area.width - w) / 2), Math.round(area.y + (area.height - h) / 2))
   }
-  const data: Capture = { text: '', source: 'Manual input', settings: mode === 'settings' }
+  const data: Capture = (mode === 'review' && recovery) || {
+    text: '',
+    source: 'Manual input',
+    settings: mode === 'settings',
+  }
+  forgetRecovery()
   if (mode === 'capture') {
     stop()
     // On macOS even an inactive window under the pointer can be raised
@@ -179,6 +188,51 @@ const shortcuts = new Shortcuts(
   () => void instantReplace()
 )
 let instantPhase: 'idle' | 'capturing' | 'translating' | 'pasting' | 'cancelled' = 'idle'
+// A failed paste must never be retried against an old destination. Keep only
+// the text in memory until the next action, or at most two minutes.
+let recovery: Capture | undefined
+let expiry: NodeJS.Timeout | undefined
+function forgetRecovery() {
+  if (!recovery) return
+  clearTimeout(expiry)
+  recovery = undefined
+  updateTray()
+}
+async function reviewInstant(id = expiry) {
+  if (!recovery || id !== expiry || busy || quitting || win.isVisible()) return
+  await open('review')
+}
+function instantError(error: unknown, text: string, result: string) {
+  const reason = error instanceof Error ? error.message : ''
+  let body: string
+  if (instantPhase === 'pasting') {
+    const notice = /focus/i.test(reason)
+      ? 'Teams lost focus.'
+      : /selection|draft changed/i.test(reason)
+        ? 'Could not verify the Teams selection.'
+        : 'Could not verify the paste.'
+    recovery = {
+      source: 'Microsoft Teams',
+      text,
+      recoveredResult: result,
+      notice: notice + ' Check the draft before pasting manually.',
+    }
+    expiry = setTimeout(forgetRecovery, 120000)
+    updateTray()
+    body = notice + ' Open the translation from the tray menu within 2 minutes.'
+  } else if (instantPhase === 'translating') {
+    body = 'Translation failed. Check your default model, sign-in and usage limits.'
+  } else if (/accessibility|selection access/i.test(reason)) {
+    body = 'Check Settings → Selection access, then try again.'
+  } else {
+    body = 'Could not read an editable Teams draft. Select the text and try again.'
+  }
+  if (test || !Notification.isSupported()) return
+  const notification = new Notification({ title: 'Quick English', body })
+  const id = expiry
+  if (recovery) notification.on('click', () => void reviewInstant(id))
+  notification.show()
+}
 async function instantReplace() {
   if (instantPhase === 'capturing' || instantPhase === 'translating') {
     instantPhase = 'cancelled'
@@ -187,30 +241,27 @@ async function instantReplace() {
   }
   const key = store.settings.defaultKey
   if (!store.settings.instant || !key || busy || connecting || win.isVisible() || quitting) return
+  forgetRecovery()
   busy = true
   instantPhase = 'capturing'
   floating?.hide()
   tray.setToolTip('Translating in Teams… Press the shortcut again to cancel.')
   const cancelled = () => quitting || instantPhase === 'cancelled'
+  let text = '',
+    result = ''
   try {
-    const { text, target } = await platform.capture(undefined, true)
+    const captured = await platform.capture(undefined, true)
     if (cancelled()) return
-    if (!target) throw Error('No editable selection.')
+    if (!captured.target) throw Error('No editable selection.')
+    text = captured.text
     instantPhase = 'translating'
-    const result = await run(
-      { id: 'instant', key, text, action: defaultAction(text, store.settings.detect) },
-      true
-    )
+    result = await run({ id: 'instant', key, text, action: defaultAction(text, store.settings.detect) }, true)
     if (cancelled() || result === text) return
     check(result)
     instantPhase = 'pasting'
-    await platform.replace(target, result, true)
-  } catch {
-    if (!cancelled() && Notification.isSupported())
-      new Notification({
-        title: 'Quick English',
-        body: 'Could not confirm replacement. Check your Teams draft and try the editor shortcut.',
-      }).show()
+    await platform.replace(captured.target, result, true)
+  } catch (error) {
+    if (!cancelled()) instantError(error, text, result)
   } finally {
     instantPhase = 'idle'
     busy = false
@@ -603,6 +654,7 @@ function updateTray() {
         click: () => void installFromTray(),
       },
       { label: 'Open editor', click: () => void open() },
+      { label: 'Review translation…', visible: !!recovery, click: () => void reviewInstant() },
       { label: 'Settings…', click: () => void open('settings') },
       {
         type: 'checkbox',

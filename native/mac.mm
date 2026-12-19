@@ -144,21 +144,34 @@ static bool same(){
     return [selectionRange isEqual:range] && [original isEqual:selectedText(field)];
 }
 static bool sendCommand(CGKeyCode key);
+static NSString *teamsSelection(bool *empty, int polls);
+static bool unchangedDraft(NSString *value, NSString *selected, id current, bool inTeams){
+    if(![original isEqual:value]) return false;
+    if(selectionRange ? ![selectionRange isEqual:current] : current!=nil) return false;
+    return !selected.length || (inTeams && collapsed(current) && markerOnly(selected));
+}
+static bool selectTeamsText(bool (^selectAll)(), NSString *(^read)(), bool (^stillFocused)()){
+    if(!selectAll()) return false;
+    // WebView2 may report a writable AX range but ignore the write or publish
+    // the range asynchronously. Wait for the real selection before pinning it.
+    pauseFor(0.035);
+    if(!stillFocused() || ![original isEqual:read()] || !stillFocused()) return false;
+    selectionRange=attribute(field,kAXSelectedTextRangeAttribute);
+    copied=true; // Require another exact Copy immediately before paste.
+    return true;
+}
 static bool selectDraft(){
     if(!sameFocus()) return false;
     if(selectedDraft) return true; // The full selection must still match on a fresh Copy.
-    if(!editable() || ![original isEqual:draftValue()] || [attribute(field,kAXSelectedTextAttribute) length]) return false;
+    if(!editable()) return false;
     id current=attribute(field,kAXSelectedTextRangeAttribute);
-    if(selectionRange ? ![selectionRange isEqual:current] : current!=nil) return false;
-    if(!writable(field,kAXSelectedTextRangeAttribute)){
-        // Teams can expose a textbox value without a settable AX range.
-        // Only select inside that same editable control and verify the result via Copy.
-        if(!teams() || !sendCommand(kVK_ANSI_A)) return false;
-        copied=true;
-        pauseFor(0.035);
-        selectionRange=attribute(field,kAXSelectedTextRangeAttribute);
-        return true;
+    if(!unchangedDraft(draftValue(),attribute(field,kAXSelectedTextAttribute),current,teams())) return false;
+    id role=attribute(field,kAXRoleAttribute);
+    if(teams() && ([role isEqual:@"AXTextField"] || [role isEqual:@"AXTextArea"])){
+        return selectTeamsText(^bool{ return sameFocus() && sendCommand(kVK_ANSI_A); },
+            ^NSString *{ return teamsSelection(nullptr,60); }, ^bool{ return sameFocus(); });
     }
+    if(!writable(field,kAXSelectedTextRangeAttribute)) return false;
     selectionRange=fullRange(original.length);
     return AXUIElementSetAttributeValue((__bridge AXUIElementRef)field,kAXSelectedTextRangeAttribute,
         (__bridge CFTypeRef)selectionRange)==kAXErrorSuccess;

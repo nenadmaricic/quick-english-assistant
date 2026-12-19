@@ -38,6 +38,7 @@ Placement depends on accessibility support. When Teams on macOS only exposes its
 - **Personal dictionary** accepts one name to keep per line, or a pair such as `zahtev = request`. It lives in local preferences. Only matching terms are included in the model prompt.
 - **Detect English** uses local word and script hints. English drafts switch to **Fix English**. Serbian and uncertain text use **Translate to English**. A manual choice or toolbar action takes priority for that draft.
 - **Instant replacement in Teams** requires a saved default. Close the editor, focus the unsent draft and press the instant shortcut. It sends the selected text or whole draft to that model and immediately replaces it after checking focus and text. Press again during translation to cancel. Changing the default disables instant replacement. Review the unsent draft for errors or lost formatting.
+- If Teams loses focus or the selection cannot be verified after translation, click the notification or choose **Review translation…** from the Quick English menu bar or tray icon. Check your draft before pasting the result manually. The app holds this copy in memory for two minutes or until you open the editor or start another translation. Reviewing it never repeats the model request.
 
 ## Performance
 

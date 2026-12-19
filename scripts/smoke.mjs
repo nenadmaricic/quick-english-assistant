@@ -471,6 +471,26 @@ try {
   assert.match(requests.at(-1).messages[0].content, /technical English/)
   assert.match(requests.at(-1).messages[0].content, /Start/)
   assert.doesNotMatch(requests.at(-1).messages[0].content, /private/)
+  // Losing focus after the translation must never cause a second request or
+  // leave an active replacement target. Recovery is explicitly requested.
+  const beforeFailure = requests.length
+  await app.evaluate(async () => {
+    globalThis.platform.replace = async () => {
+      throw Error('Teams focus changed.')
+    }
+    await globalThis.instantReplace()
+    await globalThis.reviewInstant()
+  })
+  await editor.waitForFunction(() => document.querySelector('#status').textContent.includes('lost focus'))
+  assert.equal(await editor.inputValue('#original'), 'First line\nSecond line')
+  assert.equal(await editor.inputValue('#draft'), 'Can you check the MR by Friday?')
+  assert.equal(await editor.isEnabled('#copy'), true)
+  assert.equal(await editor.isDisabled('#replace'), true)
+  assert.equal(requests.length, beforeFailure + 1)
+  await editor.fill('#draft', 'Edited recovery')
+  await app.evaluate(() => globalThis.reviewInstant())
+  assert.equal(await editor.inputValue('#draft'), 'Edited recovery')
+  assert.equal(requests.length, beforeFailure + 1)
   console.log('Electron smoke passed with synthetic local models. No external requests.')
 } finally {
   if (app) await app.close().catch(() => {})
