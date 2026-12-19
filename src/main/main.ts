@@ -18,7 +18,15 @@ import { FloatingBar, beside, type BarRequest } from './floating'
 import { Store } from './store'
 import { Platform, macPrivacyPane } from './platform'
 import { adapters, choose, Generation, preference, ollamaAdapter } from './providers'
-import { type Capture, type Settings, type Request, customActions, instruction, profiles } from '../shared'
+import {
+  type Capture,
+  type Settings,
+  type Request,
+  glossary,
+  customActions,
+  instruction,
+  profiles,
+} from '../shared'
 
 const mac = process.platform === 'darwin'
 const file = join(__dirname, 'index.html')
@@ -185,10 +193,12 @@ async function save(s: Settings) {
     !/^(?:[a-zA-Z0-9][a-zA-Z0-9._-]{0,119})?$/.test(s.alias)
   )
     throw Error('Check the model ID and settings.')
+  glossary(s.dictionary, '')
   customActions(s.custom)
   const prev = store.settings
   const next = preference(
     {
+      dictionary: s.dictionary,
       profile: s.profile,
       shortcut: s.shortcut,
       custom: s.custom,
@@ -241,7 +251,11 @@ async function run(r: Request) {
     })
   return generation.start(adapters[model.provider], c, {
     model,
-    system: instruction(prompts[r.action], store.settings.profile),
+    system: instruction(
+      prompts[r.action],
+      store.settings.profile,
+      glossary(store.settings.dictionary, r.text)
+    ),
     text: r.text,
     chunk: (delta) => {
       if (version === epoch) win.webContents.send('chunk', r.id, delta)

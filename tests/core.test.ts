@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  glossary,
   instruction,
   profiles,
   accessHelp,
@@ -39,6 +40,7 @@ test('selection access reflects the running helper, even when an old app grant i
 })
 const settings: Settings = {
   defaultKey: modelKey(model),
+  dictionary: '',
   profile: 'Natural',
   floating: true,
   auto: true,
@@ -320,4 +322,16 @@ test('each profile changes style and keeps the transformation constraints', () =
     assert.ok(prompt.includes(profiles[name]))
     assert.match(prompt, /Return only/)
   }
+})
+
+test('only whole matching dictionary terms go to a model', () => {
+  const entries = 'C++\nZahtev = request\nИзмена = change\nInternal = secret'
+  assert.equal(glossary(entries, 'Internalization'), '')
+  const terms = glossary(entries, 'C++ ZAHTEV, измена.')
+  assert.match(terms, /request/)
+  assert.match(terms, /change/)
+  assert.match(terms, /C\+\+/)
+  assert.doesNotMatch(terms, /secret/)
+  assert.throws(() => glossary('abc\nABC = test', ''))
+  assert.throws(() => glossary('term = ', ''))
 })

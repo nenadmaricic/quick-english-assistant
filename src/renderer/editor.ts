@@ -217,6 +217,7 @@ async function run(combine = false, background = false, checkId?: number) {
   const cacheKey = JSON.stringify([
     key,
     action.value,
+    cat.settings.dictionary,
     cat.settings.profile,
     customActions(cat.settings.custom)[action.value],
     original.value,
@@ -564,6 +565,7 @@ function showSettings() {
   clearDefault = false
   report()
   const s = cat.settings
+  input('dictionary').value = s.dictionary
   profile.value = s.profile
   input('hotkey').value = s.shortcut
   input('custom').value = s.custom
@@ -643,9 +645,16 @@ click('save', async () => {
   const s = cat.settings
   if (!input('delay').reportValidity() || !input('delay').value)
     return report('Choose a delay between 300 and 5,000 ms.', true)
-  if ((profile.value !== s.profile || input('custom').value !== s.custom) && draft.value) stale = true
+  if (
+    (input('dictionary').value !== s.dictionary ||
+      profile.value !== s.profile ||
+      input('custom').value !== s.custom) &&
+    draft.value
+  )
+    stale = true
   await api.save({
     ...s,
+    dictionary: input('dictionary').value,
     profile: profile.value as Profile,
     shortcut: input('hotkey').value.trim(),
     custom: input('custom').value,
