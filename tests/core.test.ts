@@ -24,7 +24,7 @@ import {
 } from '../src/main/providers'
 import { authorize, checkGrant } from '../src/main/auth'
 import { createHash } from 'node:crypto'
-import { placement } from '../src/main/placement'
+import { placement, toolbarPlacement } from '../src/main/placement'
 import { macPrivacyPane, Platform } from '../src/main/platform'
 
 const model: Model = { account: 'local', provider: 'ollama', id: 'model', label: 'Model' }
@@ -281,14 +281,36 @@ test('floating controls stay in the work area and clear the selection', () => {
     }
   }
 })
-test('Teams controls clear the command rows in normal, expanded and window-only layouts', () => {
+test('Teams toolbar keeps its lower-right position through focus, selection and expansion', () => {
+  const area = { x: -1440, y: 24, width: 1440, height: 900 }
+  const corner = { x: -40, y: 870 }
+  const window = { id: 'window', x: -1280, y: 90, width: 1240, height: 780, fallback: true, corner }
+  const field = { id: 'draft', x: -980, y: 782, width: 890, height: 50, corner }
+  const selection = { ...field, id: 'selection', x: -910, width: 84, height: 18 }
+  for (const anchor of [window, field, selection, { ...field, y: 600, height: 232 }]) {
+    for (const [width, height] of [
+      [34, 34],
+      [232, 368],
+    ]) {
+      const rect = toolbarPlacement(anchor, area, width, height)
+      assert.equal(rect.x + width, corner.x - 14)
+      assert.equal(rect.y + height, corner.y - 56)
+    }
+  }
+  const moved = toolbarPlacement({ ...field, corner: { x: -240, y: 760 } }, area, 34, 34)
+  assert.deepEqual(moved, { x: -288, y: 670, width: 34, height: 34 })
+  const clipped = toolbarPlacement({ ...field, corner: { x: 3, y: 100 } }, area, 232, 368)
+  assert.equal(clipped.y, area.y + 4)
+  assert.ok(clipped.x + clipped.width <= 0)
+})
+
+test('Teams editor and progress clear the command rows in normal, expanded and window-only layouts', () => {
   const area = { x: -1440, y: 24, width: 1440, height: 900 }
   const field = { id: 'field', x: -980, y: 782, width: 890, height: 50 }
   const expanded = { ...field, y: 600, height: 232 }
   const window = { ...field, x: -1280, y: 90, width: 1240, height: 780, fallback: true }
   for (const [w, h] of [
-    [34, 34],
-    [232, 368],
+    [460, 320],
     [162, 39],
   ]) {
     for (const anchor of [field, expanded, window, { ...window, fallback: false }]) {

@@ -11,7 +11,7 @@ import {
   labels,
   modelKey,
 } from '../shared'
-import { placement } from './placement'
+import { placement, toolbarPlacement } from './placement'
 
 export type BarRequest = { anchor: Anchor; choice: BarChoice }
 type Options = {
@@ -37,7 +37,8 @@ function toDip(anchor: Anchor) {
     x: Math.round(anchor.x + anchor.width),
     y: Math.round(anchor.y + anchor.height),
   })
-  return { ...anchor, ...start, width: end.x - start.x, height: end.y - start.y }
+  const corner = anchor.corner && screen.screenToDipPoint(anchor.corner)
+  return { ...anchor, ...start, width: end.x - start.x, height: end.y - start.y, corner }
 }
 
 export class FloatingBar {
@@ -193,9 +194,18 @@ export class FloatingBar {
   }
   private position() {
     if (!this.anchor) return
-    const next = this.menu
-      ? beside(this.anchor, 232, 96 + 34 * Math.min(8, this.menu.actions.length))
-      : beside(this.anchor, compact, compact)
+    const { corner } = this.anchor
+    const width = this.menu ? 232 : compact
+    const height = this.menu ? 96 + 34 * Math.min(8, this.menu.actions.length) : compact
+    const next = corner
+      ? toolbarPlacement(
+          this.anchor,
+          screen.getDisplayNearestPoint({ x: Math.round(corner.x) - 1, y: Math.round(corner.y) - 1 })
+            .workArea,
+          width,
+          height
+        )
+      : beside(this.anchor, width, height)
     const old = this.bar.getBounds()
     if (old.x !== next.x || old.y !== next.y || old.width !== next.width || old.height !== next.height)
       this.bar.setBounds(next, false)
@@ -244,7 +254,7 @@ export class FloatingBar {
       const changed = this.anchor?.id !== raw.id
       this.anchor = toDip(raw)
       if (changed) this.collapse()
-      else if (!this.menu) this.position()
+      else this.position()
     } catch {
       if (cycle === this.cycle) this.hide()
     } finally {

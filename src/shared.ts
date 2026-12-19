@@ -114,7 +114,15 @@ export type Catalog = {
   keys: string[]
   settings: Settings
 }
-export type Anchor = { id: string; x: number; y: number; width: number; height: number; fallback?: boolean }
+export type Anchor = {
+  id: string
+  x: number
+  y: number
+  width: number
+  height: number
+  fallback?: boolean
+  corner?: { x: number; y: number } | null
+}
 export type BarChoice = { action: string; key: string }
 export type BarMenu = {
   actions: string[]

@@ -361,8 +361,16 @@ try {
   bar.on('pageerror', (e) => console.error(e.message))
   const initial = requests.length
   await bar.waitForSelector('#spark')
+  const toolbarCorner = () =>
+    app.evaluate(({ BrowserWindow }) => {
+      const panel = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/bar.html'))
+      const { x, y, width, height } = panel.getBounds()
+      return [x + width, y + height]
+    })
+  if (process.platform === 'darwin') assert.deepEqual(await toolbarCorner(), [506, 454])
   await bar.click('#spark')
   await bar.waitForSelector('#models')
+  if (process.platform === 'darwin') assert.deepEqual(await toolbarCorner(), [506, 454])
   await bar.screenshot({ path: 'out/bar-preview.png', omitBackground: true })
   if (process.platform === 'darwin') {
     await bar.emulateMedia({ colorScheme: 'dark' })

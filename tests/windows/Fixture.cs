@@ -36,6 +36,8 @@ class Fixture
                 Thread.Sleep(200);
                 var probe = Call(new { op = "probe" });
                 Require(probe.TryGetProperty("anchor",out var anchor) && !probe.TryGetProperty("text",out _), "geometry only");
+                var corner = anchor.GetProperty("corner");
+                Require(corner.ValueKind == JsonValueKind.Object, "toolbar window corner");
                 var guard = anchor.GetProperty("id").GetString();
                 var selection = Call(new { op = "capture", guard });
                 Require(selection.GetProperty("text").GetString() == "draft", "toolbar selection");
@@ -45,6 +47,8 @@ class Fixture
                 Require(!replace.TryGetProperty("error",out _) && Draft() == "One message here", "selection replacement");
                 Require(System.Windows.Forms.Clipboard.GetText() == "backup", "clipboard restored");
                 Ui(() => box.Select(2,0));
+                var caretCorner = Call(new { op = "probe" }).GetProperty("anchor").GetProperty("corner");
+                Require(caretCorner.GetRawText() == corner.GetRawText(), "stable toolbar with or without a selection");
                 var full = Call(new { op = "capture", instant = true });
                 Require(full.GetProperty("whole").GetBoolean() && full.GetProperty("text").GetString() == Draft(), "whole draft");
                 Ui(() => box.Text = "New draft");

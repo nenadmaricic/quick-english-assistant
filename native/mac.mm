@@ -387,21 +387,27 @@ static NSDictionary *probe(bool unchanged){
     bool selected=selectionRange && !collapsed(selectionRange);
     if(!windowRef || !activeSource() || [attribute(field,kAXEnabledAttribute) isEqual:@NO]) return @{};
     bool editor=editable();
-    bool fallback=false;
-    if(!(selected || editor)){
-        // Teams can expose just a WebView. Park near its lower edge, without
-        // attempting the keyboard/clipboard fallback until an action is chosen.
-        if(!teams() || !opaqueTeamsField() || !frameOf(windowRef,&rect)) return @{};
-        fallback=true;
-    }else if(editor){
-        // Anchor to the composer, not the moving caret beside the send controls.
+    bool fallback=!(selected || editor);
+    if(fallback && (!teams() || !opaqueTeamsField())) return @{};
+    // Keep the toolbar pinned to the Teams window as the compose field gains
+    // focus. The field and selection still identify the target for every action.
+    CGRect window=CGRectZero;
+    bool hasWindow=frameOf(windowRef,&window) && window.size.width>0 && window.size.height>0;
+    if(editor){
         if((!frameOf(field,&rect) || rect.size.height<=0 || rect.size.width<=0) && !rangeBounds(&rect))
-            return @{};
-    }else if(!rangeBounds(&rect) && !frameOf(field,&rect)) return @{};
+            fallback=true;
+    }else if(selected && !rangeBounds(&rect) && !frameOf(field,&rect)) fallback=true;
+    if(fallback || rect.size.height<=0){
+        if(!hasWindow) return @{};
+        rect=window;
+        fallback=true;
+    }
     if(rect.size.height<=0 || !activeSource()) return @{};
     if(!unchanged) anchorId=NSUUID.UUID.UUIDString;
-    return @{@"anchor":@{@"id":anchorId,@"x":@(rect.origin.x),@"y":@(rect.origin.y),
-        @"width":@(rect.size.width),@"height":@(rect.size.height),@"fallback":@(fallback)}};
+    NSMutableDictionary *anchor=[@{@"id":anchorId,@"x":@(rect.origin.x),@"y":@(rect.origin.y),
+        @"width":@(rect.size.width),@"height":@(rect.size.height),@"fallback":@(fallback)} mutableCopy];
+    if(hasWindow) anchor[@"corner"]=@{@"x":@(CGRectGetMaxX(window)),@"y":@(CGRectGetMaxY(window))};
+    return @{@"anchor":anchor};
 }
 // The helper sends only a Teams/non-Teams transition, never an app name.
 static void reportForeground(){

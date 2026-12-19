@@ -11,6 +11,9 @@ using System.Windows.Forms;
 class Bridge
 {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [StructLayout(LayoutKind.Sequential)]
+    struct WindowRect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out WindowRect rect);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
@@ -172,9 +175,11 @@ class Bridge
         if ((!editor || rect.IsEmpty || rect.Height <= 0) && range?.GetBoundingRectangles() is { Length: > 0 } bounds)
             rect = bounds[^1];
         if (rect.IsEmpty || rect.Height <= 0 || GetForegroundWindow() != hwnd) return new { };
+        var corner = GetWindowRect(hwnd, out var window) && window.Right > window.Left && window.Bottom > window.Top
+            ? new { x = window.Right, y = window.Bottom } : null;
         anchorId = previous ?? Guid.NewGuid().ToString();
         return new { anchor = new { id = anchorId, x = rect.X, y = rect.Y,
-            width = rect.Width, height = rect.Height } };
+            width = rect.Width, height = rect.Height, corner } };
     }
     internal static object Execute(JsonElement request, Func<Process, bool> allowed)
     {

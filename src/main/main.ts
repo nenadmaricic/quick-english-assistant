@@ -560,7 +560,9 @@ async function start() {
     floating = new FloatingBar({
       enabled: () => store.settings.floating && !quitting && !busy && !win.isVisible(),
       probe: async () =>
-        testBar ? { id: 'test-field', x: 125, y: 330, width: 200, height: 20 } : platform.probe(),
+        testBar
+          ? { id: 'test-field', x: 125, y: 330, width: 200, height: 20, corner: { x: 520, y: 510 } }
+          : platform.probe(),
       catalog: () => store.catalog(),
       choose: (request) => void open('capture', true, request),
       settings: () => void open('settings'),
