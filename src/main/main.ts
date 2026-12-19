@@ -14,6 +14,7 @@ import {
 } from 'electron'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { FloatingBar, beside, type BarRequest } from './floating'
 import { Store } from './store'
 import { Platform, macPrivacyPane } from './platform'
 import { adapters, choose, Generation, preference, ollamaAdapter } from './providers'
@@ -23,12 +24,14 @@ const mac = process.platform === 'darwin'
 const file = join(__dirname, 'index.html')
 const platform = new Platform(app.isPackaged ? process.resourcesPath : __dirname)
 const generation = new Generation()
+let floating: FloatingBar | undefined
 let store: Store, win: BrowserWindow, tray: Tray
 let busy = false,
   quitting = false,
   epoch = 0,
   connecting = false
 const test = !app.isPackaged && process.env.QEA_TEST_DIR
+const testBar = !!test && process.env.QEA_TEST_BAR === '1'
 if (test) {
   app.setPath('userData', test)
   adapters.ollama = ollamaAdapter('http://127.0.0.1:' + Number(process.env.QEA_TEST_PORT))
@@ -40,6 +43,7 @@ else {
   })
   app.on('before-quit', () => {
     quitting = true
+    floating?.destroy()
     stop()
     store?.cancel()
     platform.clear()
@@ -72,12 +76,16 @@ function close() {
   win.hide()
   win.webContents.send('open', { source: '', text: '' })
 }
-async function open(mode: 'manual' | 'capture' | 'settings' = 'manual', ready = false) {
+async function open(mode: 'manual' | 'capture' | 'settings' = 'manual', ready = false, request?: BarRequest) {
+  floating?.hide()
   if (busy) return
   if (win.isVisible() && !ready) {
     if (mode === 'settings') win.webContents.send('settings')
     if (mode === 'capture' && !win.isFocused()) win.webContents.send('shortcut')
-    else win.focus()
+    else {
+      win.focus()
+      if (mode !== 'settings') win.webContents.send('focus-original')
+    }
     return
   }
   busy = true
@@ -85,7 +93,12 @@ async function open(mode: 'manual' | 'capture' | 'settings' = 'manual', ready = 
   if (mode === 'capture') {
     stop()
     try {
-      Object.assign(data, await platform.capture())
+      const captured =
+        testBar && request
+          ? { text: 'Synthetic toolbar draft', source: 'Test editor', target: 'test-target' }
+          : await platform.capture(request?.anchor.id)
+      Object.assign(data, captured)
+      if (request) data.choice = request.choice
     } catch (e) {
       platform.clear()
       data.notice = (e as Error).message
@@ -93,7 +106,8 @@ async function open(mode: 'manual' | 'capture' | 'settings' = 'manual', ready = 
   }
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
   const [w, h] = win.getSize()
-  win.setPosition(Math.round(area.x + (area.width - w) / 2), Math.round(area.y + (area.height - h) / 2))
+  if (request) win.setBounds(beside(request.anchor, w, h))
+  else win.setPosition(Math.round(area.x + (area.width - w) / 2), Math.round(area.y + (area.height - h) / 2))
   win.webContents.send('open', data)
   if (!test) {
     win.show()
@@ -119,6 +133,7 @@ async function save(s: Settings) {
     typeof s.shortcut !== 'string' ||
     s.shortcut.length > 60 ||
     typeof s.auto !== 'boolean' ||
+    typeof s.floating !== 'boolean' ||
     typeof s.live !== 'boolean' ||
     !Number.isInteger(s.delay) ||
     s.delay < 300 ||
@@ -139,6 +154,7 @@ async function save(s: Settings) {
       custom: s.custom,
       alias: s.alias,
       auto: s.auto,
+      floating: s.floating,
       live: s.live,
       delay: s.delay,
       defaultKey: s.defaultKey,
@@ -157,6 +173,7 @@ async function save(s: Settings) {
     throw e
   }
   if (change) globalShortcut.unregister(prev.shortcut)
+  if (prev.floating !== next.floating) updateTray()
 }
 async function run(r: Request) {
   stop()
@@ -319,18 +336,50 @@ async function start() {
   icon.setTemplateImage(mac)
   tray = new Tray(icon)
   tray.setToolTip('Quick English Assistant')
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: 'Open editor', click: () => void open() },
-      { label: 'Settings…', click: () => void open('settings') },
-      { type: 'separator' },
-      { role: 'quit' },
-    ])
-  )
+  updateTray()
+  win.on('show', updateTray)
+  win.on('hide', updateTray)
+  if (!test || testBar) {
+    floating = new FloatingBar({
+      enabled: () => store.settings.floating && !quitting && !busy && !win.isVisible(),
+      probe: async () =>
+        testBar ? { id: 'test-field', x: 125, y: 330, width: 200, height: 20 } : platform.probe(),
+      catalog: () => store.catalog(),
+      choose: (request) => void open('capture', true, request),
+      settings: () => void open('settings'),
+      test: testBar,
+    })
+  }
   try {
     bind(store.settings.shortcut)
   } catch {
     dialog.showErrorBox('Shortcut unavailable', 'Open Settings to choose a different global shortcut.')
   }
   await open()
+  await floating?.start()
+}
+
+function updateTray() {
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Open editor', click: () => void open() },
+      { label: 'Settings…', click: () => void open('settings') },
+      {
+        type: 'checkbox',
+        label: 'Floating toolbar in Teams',
+        checked: store.settings.floating,
+        enabled: !win.isVisible(),
+        click: (item) => {
+          try {
+            store.save({ ...store.settings, floating: item.checked })
+            if (!item.checked) floating?.hide()
+          } catch {
+            item.checked = store.settings.floating
+          }
+        },
+      },
+      { type: 'separator' },
+      { role: 'quit' },
+    ])
+  )
 }

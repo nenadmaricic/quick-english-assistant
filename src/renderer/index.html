@@ -31,7 +31,9 @@
     <textarea id="original" maxlength="20000" aria-label="Original" placeholder="Type or paste a message in Serbian…"></textarea>
   </section>
   <section class="panel result">
-    <div class="row label"><strong id="resultTitle">English</strong><span id="attribution"></span><div class="space"></div>
+    <div class="row label"><strong id="resultTitle">English</strong>
+      <span id="progress" role="progressbar" aria-label="Generating result" hidden><span id="elapsed" aria-hidden="true"></span></span>
+      <span id="attribution"></span><div class="space"></div>
       <button id="previous" class="link" hidden>@icon(history) Previous result</button>
       <button id="restore" class="link" title="Restore original in editor">@icon(rotate-ccw) Restore original</button>
     </div>
@@ -55,6 +57,10 @@
   <div class="scroll">
     <h3>Editor</h3>
     <div class="card">
+      <label class="row"><input type="checkbox" id="floating"> Show floating toolbar in Teams only</label>
+      <p>Close the editor to see the sparkle button. Choose an action to send the selection or draft to your model. Right-click the button to hide it.</p>
+    </div>
+    <div class="card">
       <label class="row"><input type="checkbox" id="live"> Translate while typing in Original</label>
       <label class="row">Pause before translating <input type="number" id="delay" min="300" max="5000" step="1" required> ms</label>
       <p>Each pause sends the draft to the selected model and may count toward usage. Replace stays manual.</p>
@@ -62,8 +68,8 @@
     <div class="card">
       <label>Global shortcut<input id="hotkey" placeholder="Control+Shift+E"></label>
       <div class="row"><span id="defaultName"></span><div class="space"></div><button class="link" id="unset">Clear default</button></div>
-      <label class="row"><input type="checkbox" id="auto"> Run on shortcut with my saved default</label>
-      <p>When enabled, a shortcut immediately sends the selected text to that provider.</p>
+      <label class="row"><input type="checkbox" id="auto"> Translate automatically on open</label>
+      <p>The shortcut sends selected text or the entire draft to your saved model. Replace stays manual.</p>
     </div>
     <div id="selectionAccess" class="card" hidden>
       <div class="row"><strong>Selection access</strong><div class="space"></div><span id="accessStatus" role="status"></span></div>

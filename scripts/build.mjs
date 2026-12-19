@@ -5,11 +5,16 @@ import { Resvg } from '@resvg/resvg-js'
 const target = process.argv[2] || process.platform
 mkdirSync('out', { recursive: true })
 const icon = (name) => readFileSync('node_modules/lucide-static/icons/' + name + '.svg', 'utf8')
-const html = readFileSync('src/renderer/index.html', 'utf8').replace(/@icon\(([\w-]+)\)/g, (_, id) =>
-  icon(id)
-)
-writeFileSync('out/index.html', html)
-copyFileSync('src/renderer/editor.css', 'out/editor.css')
+for (const [page, style] of [
+  ['index', 'editor'],
+  ['bar', 'bar'],
+]) {
+  const html = readFileSync('src/renderer/' + page + '.html', 'utf8').replace(/@icon\(([\w-]+)\)/g, (_, id) =>
+    icon(id)
+  )
+  writeFileSync('out/' + page + '.html', html)
+  copyFileSync('src/renderer/' + style + '.css', 'out/' + style + '.css')
+}
 const notices = ['lucide-static/LICENSE', 'jose/LICENSE.md', 'eventsource-parser/LICENSE']
 writeFileSync(
   'out/NOTICES.txt',
@@ -31,7 +36,7 @@ for (const [name, source, width] of [
   )
 }
 await build({
-  entryPoints: { main: 'src/main/main.ts', preload: 'src/preload.ts' },
+  entryPoints: { main: 'src/main/main.ts', preload: 'src/preload.ts', 'bar-preload': 'src/bar-preload.ts' },
   outdir: 'out',
   outExtension: { '.js': '.cjs' },
   bundle: true,
@@ -41,7 +46,7 @@ await build({
   external: ['electron'],
 })
 await build({
-  entryPoints: ['src/renderer/editor.ts'],
+  entryPoints: ['src/renderer/editor.ts', 'src/renderer/bar.ts'],
   outdir: 'out',
   bundle: true,
   platform: 'browser',

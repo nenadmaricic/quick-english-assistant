@@ -2,9 +2,10 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
-import type { Capture } from '../shared'
+import type { Anchor, Capture } from '../shared'
 
 type Reply = {
+  anchor?: Anchor
   text?: string
   replace?: boolean
   source?: string
@@ -26,6 +27,7 @@ export function macPrivacyPane(version: string) {
 }
 export class Platform {
   private process?: ChildProcessWithoutNullStreams
+  private observing?: Promise<Anchor | undefined>
   private pending?: (r: Reply) => void
   private target?: string
   constructor(private root: string) {}
@@ -52,7 +54,7 @@ export class Platform {
     })
     return child
   }
-  private command(op: string, text?: string): Promise<Reply> {
+  private command(op: string, text?: string, guard?: string): Promise<Reply> {
     return new Promise((resolve, reject) => {
       if (this.pending) return reject(Error('Desktop integration is busy.'))
       const child = this.process ?? this.start()
@@ -66,15 +68,24 @@ export class Platform {
         if (reply.error) reject(Error(reply.error))
         else resolve(reply)
       }
-      child.stdin.write(JSON.stringify({ op, text }) + '\n')
+      child.stdin.write(JSON.stringify({ op, text, guard }) + '\n')
     })
   }
   warm() {
     if (!this.process) this.start()
   }
-  async capture(): Promise<Capture> {
+  async probe() {
+    if (this.target || this.pending) return
+    this.observing = this.command('probe').then(
+      (reply) => reply.anchor,
+      () => undefined
+    )
+    return this.observing
+  }
+  async capture(guard?: string): Promise<Capture> {
+    await this.observing
     this.target = undefined
-    const reply = await this.command('capture')
+    const reply = await this.command('capture', undefined, guard)
     if (!reply.text?.trim() || reply.text.length > 20000)
       throw Error('Select between 1 and 20,000 characters.')
     if (reply.replace) this.target = randomUUID()
@@ -82,7 +93,6 @@ export class Platform {
       text: reply.text,
       target: this.target,
       source: reply.source || 'Selection',
-      review: !!(reply.whole || reply.copied),
       notice: !this.target
         ? 'Use Copy for this selection.'
         : reply.whole
@@ -102,6 +112,7 @@ export class Platform {
     }
   }
   async permission() {
+    await this.observing
     // Recheck permissions on a fresh process unless a replacement is pending.
     if (!this.target && !this.pending) this.clear()
     const { trusted } = await this.command('permission')

@@ -7,6 +7,12 @@
 
 int main(){
     @autoreleasepool{
+        assert(toolbarAllowed(@"com.microsoft.teams2"));
+        assert(toolbarAllowed(@"com.microsoft.teams"));
+        assert(!toolbarAllowed(@"com.apple.TextEdit"));
+        assert(!toolbarAllowed(@"com.microsoft.edgemac"));
+        assert(!toolbarAllowed(@"com.microsoft.teams2.helper"));
+        assert(!toolbarAllowed(nil));
         NSPasteboard *board=[NSPasteboard pasteboardWithUniqueName];
         auto focused=^bool{ return true; };
         auto put=^bool(NSString *value){

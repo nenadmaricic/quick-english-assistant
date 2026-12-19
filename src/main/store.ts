@@ -26,6 +26,7 @@ export class Store {
     shortcut: process.platform === 'darwin' ? 'Command+Option+E' : 'Control+Shift+E',
     custom: '',
     defaultKey: '',
+    floating: true,
     auto: false,
     recent: [],
     live: false,

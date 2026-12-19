@@ -30,6 +30,7 @@ let cat: Catalog,
   active = '',
   signing = false
 let debounce: ReturnType<typeof setTimeout> | undefined
+let progressTimer: ReturnType<typeof setInterval> | undefined
 let received = false
 let replaceAfter = ''
 let stale = false
@@ -74,9 +75,24 @@ function display(value: Draft) {
 function readyToReplace() {
   return !stale && !active && !!draft.value.trim()
 }
+function showProgress(running: boolean) {
+  $('progress').hidden = !running
+  if (!running) {
+    clearInterval(progressTimer)
+    progressTimer = undefined
+  } else if (progressTimer === undefined) {
+    const start = performance.now()
+    const tick = () => {
+      $('elapsed').textContent = Math.floor((performance.now() - start) / 1000) + 's'
+    }
+    tick()
+    progressTimer = setInterval(tick, 1000)
+  }
+}
 function update() {
   const model = current(),
     running = !!active
+  showProgress(running)
   $('liveIndicator').hidden = !cat?.settings.live
   $('liveIndicator').title = 'Translate as you type · ' + cat?.settings.delay + ' ms'
   $('draft').classList.toggle('stale', stale && !running)
@@ -103,7 +119,13 @@ function update() {
     ? 'Your translation will appear here.'
     : 'Your edited message will appear here.'
   draft.readOnly = running
-  $('run').querySelector('span')!.textContent = running ? 'Stop' : translate ? 'Translate' : 'Run'
+  $('run').querySelector('span')!.textContent = running
+    ? 'Stop'
+    : capture.choice && readyToReplace()
+      ? 'Retry'
+      : translate
+        ? 'Translate'
+        : 'Run'
   $('run').disabled = !running && !original.value.trim()
   $('replaceLabel').textContent = capture.target && !readyToReplace() ? 'Run & replace' : 'Replace'
   $('replace').disabled = running || !capture.target || (!readyToReplace() && !original.value.trim())
@@ -182,7 +204,13 @@ async function run(combine = false, background = false) {
   received = false
   if (!background) display({ text: '', by: model.label })
   update()
-  report(combine ? 'Will replace when ready. Esc cancels.' : 'Working…')
+  report(
+    combine
+      ? 'Will replace when ready. Esc cancels.'
+      : action.value === 'Translate to English'
+        ? 'Translating…'
+        : 'Editing…'
+  )
   try {
     const response = await api.run({ id, action: action.value, text: original.value, key })
     if (active !== id) return
@@ -227,6 +255,14 @@ api.onShortcut(() => {
   if (settings.open) report('Close Settings before capturing a new selection.')
   return !settings.open
 })
+function focusOriginal() {
+  if (settings.open || picker.open) return
+  const end = original.value.length
+  original.focus()
+  original.setSelectionRange(end, end)
+  original.scrollTop = original.scrollHeight
+}
+api.onFocusOriginal(focusOriginal)
 api.onOpen(async (data) => {
   cancelTimer()
   replaceAfter = ''
@@ -235,12 +271,14 @@ api.onOpen(async (data) => {
   prior = data.source ? (saveDraft() ?? prior) : undefined
   active = ''
   pending = last = undefined
-  key = cat?.settings.defaultKey ?? ''
+  key = data.choice?.key ?? cat?.settings.defaultKey ?? ''
   picker.close()
   settings.close()
   capture = data
   original.value = data.text
-  original.focus()
+  // Textareas normalize Windows line endings. Compare against what was loaded.
+  const capturedText = original.value
+  if (data.source && !data.settings) focusOriginal()
   display({ text: '', by: '' })
   $('source').textContent = data.source
   report(data.notice || '')
@@ -250,21 +288,34 @@ api.onOpen(async (data) => {
   if (!cat) $('modelName').textContent = 'Loading models…'
   try {
     const next = await api.catalog()
-    if (session !== n) return
-    key = next.settings.defaultKey
+    if (session !== n || capture !== data) return
+    key = data.choice?.key ?? next.settings.defaultKey
     syncCatalog(next)
+    if (data.choice) {
+      action.value = data.choice.action
+      if (!action.value) {
+        action.selectedIndex = 0
+        update()
+        return report('This action changed. Select it again.', true)
+      }
+      update()
+      if (!current()) return report('Model unavailable. Choose a model to continue.', true)
+    }
     if (key && !current() && !data.notice) report('Saved model unavailable. Refresh or choose another.', true)
     if (data.settings) showSettings()
     else if (
-      data.target &&
-      !data.review &&
+      (data.choice || next.settings.auto) &&
       current() &&
-      next.settings.auto &&
-      original.value === data.text &&
+      capturedText.trim() &&
+      original.value === capturedText &&
+      (data.choice || action.selectedIndex === 0) &&
+      !draft.value &&
+      !settings.open &&
+      !picker.open &&
       !active &&
       !debounce
     )
-      await run()
+      await run(false, true)
   } catch (e) {
     failure(e)
   }
@@ -287,6 +338,7 @@ click('prior', () => {
   display(saved.draft)
   report('Draft restored. Use Copy to paste it manually.')
   update()
+  focusOriginal()
 })
 function select(model: Model) {
   if (modelKey(model) !== key) {
@@ -395,7 +447,7 @@ click('refresh', async () => {
 click('favorite', async () => {
   await api.save({ ...cat.settings, defaultKey: key, auto: false })
   await refresh()
-  report('Default saved. Run on shortcut is off.')
+  report('Default saved. Enable automatic translation in Settings.')
 })
 function connections() {
   $('account').textContent = cat.account
@@ -445,6 +497,7 @@ function showSettings() {
   input('claude').checked = s.claude
   input('alias').value = s.alias
   input('auto').checked = s.auto
+  input('floating').checked = s.floating
   input('live').checked = s.live
   input('delay').value = String(s.delay)
   const def = cat.models.find((m) => modelKey(m) === s.defaultKey)
@@ -524,6 +577,7 @@ click('save', async () => {
     custom: input('custom').value,
     defaultKey: clearDefault ? '' : s.defaultKey,
     auto: input('auto').checked,
+    floating: input('floating').checked,
     live: input('live').checked,
     delay: input('delay').valueAsNumber,
     claude: input('claude').checked,

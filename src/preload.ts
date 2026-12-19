@@ -19,6 +19,9 @@ const api: Api = {
   onOpen: (fn) => {
     ipcRenderer.on('open', (_, data) => fn(data))
   },
+  onFocusOriginal: (fn) => {
+    ipcRenderer.on('focus-original', () => fn())
+  },
   onSettings: (fn) => {
     ipcRenderer.on('settings', () => fn())
   },

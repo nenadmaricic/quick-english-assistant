@@ -12,6 +12,7 @@ import {
 } from '../src/main/providers'
 import { authorize, checkGrant } from '../src/main/auth'
 import { createHash } from 'node:crypto'
+import { placement } from '../src/main/placement'
 import { macPrivacyPane, Platform } from '../src/main/platform'
 
 const model: Model = { account: 'local', provider: 'ollama', id: 'model', label: 'Model' }
@@ -28,6 +29,7 @@ test('selection access reflects the running helper, even when an old app grant i
 })
 const settings: Settings = {
   defaultKey: modelKey(model),
+  floating: true,
   auto: true,
   live: false,
   delay: 700,
@@ -201,7 +203,7 @@ test('Claude previews only text and requires a successful final response', () =>
   assert.equal(stream.result(), 'final')
 })
 
-test('verified Teams copies and whole drafts keep a one-use target and require review', async () => {
+test('verified Teams copies and whole drafts keep a one-use replacement target', async () => {
   const platform = new Platform('')
   let capture = { text: 'text', source: 'Microsoft Teams', copied: true, whole: false, replace: true }
   const pastes: string[] = []
@@ -215,15 +217,51 @@ test('verified Teams copies and whole drafts keep a one-use target and require r
   })
   const first = await platform.capture()
   assert.ok(first.target)
-  assert.equal(first.review, true)
+  assert.equal(first.text, capture.text)
   await platform.replace(first.target, 'reviewed')
   await assert.rejects(platform.replace(first.target, 'second paste'), /expired/)
   assert.deepEqual(pastes, ['reviewed'])
   capture = { ...capture, copied: false, whole: true }
   const whole = await platform.capture()
   assert.ok(whole.target)
-  assert.equal(whole.review, true)
+  assert.equal(whole.text, capture.text)
   capture = { ...capture, replace: false }
   assert.equal((await platform.capture()).target, undefined)
   await assert.rejects(platform.replace(whole.target, 'stale'), /expired/)
+})
+
+test('floating controls stay in the work area and clear the selection', () => {
+  const area = { x: -1200, y: -200, width: 1200, height: 900 }
+  for (const [width, height] of [
+    [34, 34],
+    [232, 274],
+    [460, 320],
+  ]) {
+    for (const y of [-196, 650]) {
+      const anchor = { id: 'field', x: -1200, y, width: 40, height: 20 }
+      const rect = placement(anchor, area, width, height)
+      assert.ok(rect.x >= area.x && rect.x + rect.width <= 0)
+      assert.ok(rect.y >= area.y && rect.y + rect.height <= 700)
+      assert.ok(rect.y + rect.height <= y || rect.y >= y + anchor.height)
+    }
+  }
+})
+test('toolbar observation asks only for geometry and passes the observed identity when capturing', async () => {
+  const p = new Platform('')
+  const calls: string[] = []
+  Object.defineProperty(p, 'command', {
+    value: async (op: string, _text?: string, guard?: string) => {
+      calls.push(op)
+      if (op === 'probe') return { anchor: { id: 'focus-1', x: 50, y: 40, width: 20, height: 20 } }
+      if (guard !== 'focus-1') throw Error('Focus changed')
+      return { text: 'Selected', replace: true }
+    },
+  })
+  const anchor = await p.probe()
+  assert.deepEqual(calls, ['probe'])
+  await assert.rejects(p.capture('old'), /Focus changed/)
+  const current = await p.capture(anchor?.id)
+  assert.equal(current.text, 'Selected')
+  assert.equal(await p.probe(), undefined)
+  assert.deepEqual(calls, ['probe', 'capture', 'capture'])
 })

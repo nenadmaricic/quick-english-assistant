@@ -115,19 +115,52 @@ class Bridge
             }
         }
     }
+    static string? anchorId;
+    static bool ToolbarAllowed(string name) =>
+        name.Equals("ms-teams", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("Teams", StringComparison.OrdinalIgnoreCase);
+    static object Probe(string? previous)
+    {
+        // Query only range geometry and control metadata, never draft text.
+        if (element == null || (Empty(range) && EditableDraft() == null)) return new { };
+        var bounds = range?.GetBoundingRectangles();
+        var rect = bounds is { Length: > 0 } ? bounds[^1] : element.Current.BoundingRectangle;
+        if (rect.IsEmpty || rect.Height <= 0 || GetForegroundWindow() != hwnd) return new { };
+        anchorId = previous ?? Guid.NewGuid().ToString();
+        return new { anchor = new { id = anchorId, x = rect.X, y = rect.Y,
+            width = rect.Width, height = rect.Height } };
+    }
     static object Execute(JsonElement request)
     {
         string? op = request.GetProperty("op").GetString();
         if (op == "clear") { Clear(); return new { }; }
-        if (op == "capture")
+        if (op == "capture" || op == "probe")
         {
+            var previous = anchorId;
+            var priorWindow = hwnd;
+            var priorField = element;
+            var priorRange = range;
+            anchorId = null;
             Clear();
             hwnd = GetForegroundWindow();
             GetWindowThreadProcessId(hwnd, out int pid);
             using var process = Process.GetProcessById(pid);
+            // Check the foreground window owner before querying UI Automation, including on click.
+            bool fromToolbar = request.TryGetProperty("guard", out var guard);
+            if ((op == "probe" || fromToolbar) && !ToolbarAllowed(process.ProcessName))
+            {
+                if (op == "probe") return new { };
+                return Error("Switch back to Teams and choose the action again.");
+            }
             if (!StandardProcess(process)) return Error("Elevated or protected window. Use manual copy and paste.");
             element = AutomationElement.FocusedElement;
             if (!TrySelection(element, out range)) return Error("Select one passage or paste your text here.");
+            bool same = previous != null && hwnd == priorWindow && priorField != null &&
+                Automation.Compare(element, priorField) &&
+                (range == null ? priorRange == null : priorRange != null && range.Compare(priorRange));
+            if (op == "probe") return Probe(same ? previous : null);
+            if (fromToolbar && (!same || previous != guard.GetString()))
+                return Error("Focus or selection changed. Choose the action again.");
             whole = Empty(range);
             original = (whole ? EditableDraft() : range)?.GetText(20001) ?? "";
             if (original.Length == 0) return Error("Select text or open an editable draft.");

@@ -8,6 +8,9 @@ static id field, windowRef, selectionRange;
 static NSString *original;
 static bool copied, whole, selectedDraft;
 static bool teams(){return [app.bundleIdentifier isEqual:@"com.microsoft.teams2"];}
+static bool toolbarAllowed(NSString *bundleId){
+    return [bundleId isEqual:@"com.microsoft.teams2"] || [bundleId isEqual:@"com.microsoft.teams"];
+}
 static id rootElement(){
     return CFBridgingRelease(AXUIElementCreateApplication(app.processIdentifier));
 }
@@ -281,6 +284,11 @@ static NSString *keyboardDraft(bool (^key)(CGKeyCode,CGEventFlags), NSString *(^
     NSString *text=read(nullptr);
     return text.length && [text containsString:sample] ? text : nil;
 }
+static bool opaqueTeamsField(){
+    id role=attribute(field,kAXRoleAttribute);
+    return !role || [@[@"AXWebArea",@"AXGroup",@"AXScrollArea",@"AXWindow",@"AXUnknown",
+                             @"AXTextArea",@"AXTextField",@"AXApplication"] containsObject:role];
+}
 static NSString *readFocusedDraft(){
     if(!sameFocus()) return nil;
     bool canRead=editable();
@@ -295,8 +303,7 @@ static NSString *readFocusedDraft(){
         if(!sendCommand(kVK_ANSI_A)) return nil;
         pauseFor(0.035);
         if(sameFocus()) text=teamsSelection();
-    }else if(!role || [@[@"AXWebArea",@"AXGroup",@"AXScrollArea",@"AXWindow",@"AXUnknown",
-                             @"AXTextArea",@"AXTextField",@"AXApplication"] containsObject:role]){
+    }else if(opaqueTeamsField()){
         if([attribute(field,kAXEnabledAttribute) isEqual:@NO]) return nil;
         text=keyboardDraft(^bool(CGKeyCode key,CGEventFlags flags){
             if(!sameFocus() || !sendKey(key,flags)) return false;
@@ -311,23 +318,82 @@ static NSString *readFocusedDraft(){
     selectionRange=attribute(field,kAXSelectedTextRangeAttribute);
     return text;
 }
+// Passive discovery is geometry-only. Keep the native handles in this process
+// so an action can be rejected if the user moved to another field or selection.
+static NSString *anchorId;
+static bool equalAttribute(id left,id right){return left==right || [left isEqual:right];}
+static bool frameOf(id element,CGRect *rect){
+    if([element isKindOfClass:NSNumber.class]){
+        NSArray *windows=CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow,
+            [element unsignedIntValue]));
+        NSDictionary *bounds=windows.firstObject[(__bridge NSString *)kCGWindowBounds];
+        return bounds && CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds,rect);
+    }
+    id position=attribute(element,kAXPositionAttribute), size=attribute(element,kAXSizeAttribute);
+    return position && size &&
+        AXValueGetValue((__bridge AXValueRef)position,kAXValueTypeCGPoint,&rect->origin) &&
+        AXValueGetValue((__bridge AXValueRef)size,kAXValueTypeCGSize,&rect->size);
+}
+static bool rangeBounds(CGRect *rect){
+    if(!field || !selectionRange) return false;
+    CFTypeRef value=nullptr;
+    if(AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)field,
+        kAXBoundsForRangeParameterizedAttribute,(__bridge CFTypeRef)selectionRange,&value)!=kAXErrorSuccess)
+        return false;
+    id bounds=CFBridgingRelease(value);
+    return bounds && AXValueGetValue((__bridge AXValueRef)bounds,kAXValueTypeCGRect,rect)
+        && rect->size.height>0;
+}
+static NSDictionary *probe(bool unchanged){
+    CGRect rect=CGRectZero;
+    bool selected=selectionRange && !collapsed(selectionRange);
+    if(!windowRef || !activeSource() || [attribute(field,kAXEnabledAttribute) isEqual:@NO]) return @{};
+    bool editor=editable();
+    bool fallback=false;
+    if(!(selected || editor)){
+        // Teams can expose just a WebView. Park near its lower edge, without
+        // attempting the keyboard/clipboard fallback until an action is chosen.
+        if(!teams() || !opaqueTeamsField() || !frameOf(windowRef,&rect)) return @{};
+        fallback=true;
+    }else if(!rangeBounds(&rect) && !frameOf(field,&rect)) return @{};
+    if(rect.size.height<=0 || !activeSource()) return @{};
+    if(!unchanged) anchorId=NSUUID.UUID.UUIDString;
+    return @{@"anchor":@{@"id":anchorId,@"x":@(rect.origin.x),@"y":@(rect.origin.y),
+        @"width":@(rect.size.width),@"height":@(rect.size.height),@"fallback":@(fallback)}};
+}
 static NSDictionary *execute(NSDictionary *request){
     NSString *op=request[@"op"];
     if([op isEqual:@"clear"]){clearTarget();return @{};}
     if([op isEqual:@"permission"]) return @{@"trusted":AXIsProcessTrusted() ? @YES : @NO};
     if(!AXIsProcessTrusted())return error(@"macOS blocked selection access. Check Settings → Selection access, or paste with ⌘V.");
-    if([op isEqual:@"capture"]){
+    bool inspecting=[op isEqual:@"probe"];
+    if(inspecting || [op isEqual:@"capture"]){
+        NSString *previous=anchorId;
+        id priorApp=app, priorField=field, priorWindow=windowRef, priorRange=selectionRange;
+        anchorId=nil;
         clearTarget();
         pauseFor(0.001);
         app=NSWorkspace.sharedWorkspace.frontmostApplication;
+        // Only the global shortcut can capture from other apps. Check before querying AX.
+        if((inspecting || request[@"guard"]) && !toolbarAllowed(app.bundleIdentifier))
+            return inspecting ? @{} : error(@"Switch back to Teams and choose the action again.");
+        if(inspecting && !activeSource()) return @{};
         AXUIElementRef system=AXUIElementCreateSystemWide();
-        AXUIElementSetMessagingTimeout(system,0.25);
+        AXUIElementSetMessagingTimeout(system,inspecting ? 0.08 : 0.25);
         CFRelease(system);
         bool secure=false;
         field=focused(&secure);
         if(secure || !activeSource()) return error(@"Protected input or focus changed. Select your text again.");
         windowRef=sourceWindow(field);
         selectionRange=attribute(field,kAXSelectedTextRangeAttribute);
+        bool unchanged=previous && [app isEqual:priorApp] && equalAttribute(field,priorField)
+            && [windowRef isEqual:priorWindow] && equalAttribute(selectionRange,priorRange);
+        if(inspecting){
+            if(unchanged) anchorId=previous;
+            return probe(unchanged);
+        }
+        if(request[@"guard"] && (!unchanged || ![request[@"guard"] isEqual:previous]))
+            return error(@"Focus or selection changed. Choose the action again.");
         original=captureText(selectedText(field),selectionRange,teams(),
             ^NSString *(bool *empty){ return teamsSelection(empty,32); },
             ^NSString *{ return readFocusedDraft(); });

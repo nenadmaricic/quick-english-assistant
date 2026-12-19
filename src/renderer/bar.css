@@ -1,0 +1,144 @@
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  user-select: none;
+  color: #222641;
+  font:
+    13px/1.3 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  overflow: hidden;
+}
+button {
+  font: inherit;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  border-radius: 7px;
+  transition: background 0.1s;
+  text-align: left;
+  padding: 5px;
+}
+button:hover {
+  background: #edebff;
+  color: #4736ba;
+}
+button:active {
+  background: #dfdcff;
+}
+svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  stroke-width: 1.8;
+}
+#spark {
+  margin: 2px;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid #fff;
+  background: linear-gradient(135deg, #7761ef, #4331bb);
+  color: #fff;
+  box-shadow: 0 1px 3px #2119644a;
+}
+#spark:hover {
+  background: #4129b2;
+}
+#spark svg {
+  stroke-width: 2;
+  width: 17px;
+  height: 17px;
+}
+main {
+  margin: 5px;
+  padding: 5px;
+  border: 1px solid #dcdbea;
+  border-radius: 13px;
+  box-shadow: 0 2px 6px #19163c29;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  height: calc(100vh - 10px);
+}
+header,
+footer {
+  display: flex;
+  align-items: center;
+  color: #666b87;
+  font-size: 12px;
+  gap: 2px;
+}
+header {
+  padding: 0 0 4px 4px;
+  border-bottom: 1px solid #eeeef5;
+}
+header b {
+  margin-right: auto;
+  padding-left: 3px;
+}
+section {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 4px 0;
+  scrollbar-width: thin;
+}
+section button,
+footer button {
+  width: 100%;
+  padding: 6px 8px;
+  height: 34px;
+  font-weight: 500;
+}
+section button svg {
+  color: #766ac1;
+}
+section button.primary {
+  background: #f1efff;
+  color: #4836b5;
+  font-weight: 600;
+}
+section button.primary:hover {
+  background: #e3dfff;
+}
+span {
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+footer {
+  border-top: 1px solid #eeeef5;
+  padding-top: 4px;
+}
+footer button {
+  height: 30px;
+  background: #f5f6fb;
+  color: #44496a;
+}
+footer span {
+  margin-right: auto;
+}
+@media (prefers-reduced-motion: no-preference) {
+  main {
+    animation: appear 0.1s ease-out;
+  }
+  @keyframes appear {
+    from {
+      opacity: 0.6;
+      transform: translateY(2px);
+    }
+  }
+}

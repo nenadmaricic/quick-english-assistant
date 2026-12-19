@@ -25,6 +25,7 @@ export type Settings = {
   shortcut: string
   custom: string
   defaultKey: string
+  floating: boolean
   auto: boolean
   live: boolean
   delay: number
@@ -52,11 +53,18 @@ export type Catalog = {
   keys: string[]
   settings: Settings
 }
+export type Anchor = { id: string; x: number; y: number; width: number; height: number; fallback?: boolean }
+export type BarChoice = { action: string; key: string }
+export type BarMenu = {
+  actions: string[]
+  models: { key: string; label: string; provider: string }[]
+  key: string
+}
 export type Capture = {
+  choice?: BarChoice
   text: string
   source: string
   target?: string
-  review?: boolean
   notice?: string
   settings?: boolean
 }
@@ -95,6 +103,7 @@ export type Api = {
   copy: (text: string) => Promise<void>
   replace: (target: string, text: string) => Promise<void>
   onOpen: (fn: (data: Capture) => void) => void
+  onFocusOriginal: (fn: () => void) => void
   onSettings: (fn: () => void) => void
   onShortcut: (allow: () => boolean) => void
   onChunk: (fn: (id: string, delta: string) => void) => void

@@ -7,6 +7,18 @@ import { join } from 'node:path'
 import { once } from 'node:events'
 const dir = mkdtempSync(join(tmpdir(), 'quick-english-test-'))
 const requests = []
+async function checkCaret(page) {
+  assert.ok(
+    await page
+      .locator('#original')
+      .evaluate(
+        (field) =>
+          document.activeElement === field &&
+          field.selectionStart === field.value.length &&
+          field.selectionEnd === field.value.length
+      )
+  )
+}
 const server = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json')
   const send = (value) => res.end(JSON.stringify(value))
@@ -26,16 +38,21 @@ const server = createServer(async (req, res) => {
           job.model === 'small' ? 'Can you check the MR by Friday?' : 'Could you review the MR by Friday?',
       },
     })
-  if (job.model === 'slow') setTimeout(respond, 900)
+  if (job.model === 'slow') setTimeout(respond, 1800)
   else respond()
 })
 server.listen(0, '127.0.0.1')
 await once(server, 'listening')
 let app
-const launch = async () => {
+const launch = async (withBar = false) => {
   app = await _electron.launch({
     args: ['.'],
-    env: { ...process.env, QEA_TEST_DIR: dir, QEA_TEST_PORT: String(server.address().port) },
+    env: {
+      ...process.env,
+      QEA_TEST_BAR: withBar ? '1' : '0',
+      QEA_TEST_DIR: dir,
+      QEA_TEST_PORT: String(server.address().port),
+    },
     timeout: 12000,
   })
   const page = await app.firstWindow()
@@ -46,6 +63,7 @@ const launch = async () => {
 }
 try {
   const p = await launch()
+  await checkCaret(p)
   const pick = async (name) => {
     await p.click('#model')
     await p.fill('#filter', name)
@@ -74,7 +92,11 @@ try {
   await pick('slow')
   await p.click('#run')
   await p.waitForFunction(() => document.querySelector('#draft').readOnly)
+  await p.waitForSelector('#progress')
+  await p.waitForFunction(() => document.querySelector('#elapsed').textContent === '1s')
+  await p.screenshot({ path: 'out/progress-preview.png' })
   await pick('small')
+  assert.equal(await p.isVisible('#progress'), false)
   await p.waitForTimeout(1050)
   assert.equal(await p.inputValue('#draft'), 'My edited result')
   assert.equal(await p.isDisabled('#replace'), true)
@@ -86,16 +108,18 @@ try {
     win.webContents.send('open', {
       text: 'Da li možemo da pomerimo sastanak?',
       source: 'Microsoft Teams',
-      notice: 'Captured via Teams Copy. Review, then copy the result back.',
+      notice: 'Use Copy for this selection.',
     })
   })
   await p.waitForSelector('#prior')
+  await checkCaret(p)
   assert.equal(await p.inputValue('#original'), 'Da li možemo da pomerimo sastanak?')
   assert.equal(await p.inputValue('#draft'), '')
   assert.equal(requests.length, sent)
   await p.fill('#draft', 'New Teams draft')
   assert.equal(await p.isDisabled('#replace'), true)
   await p.click('#prior')
+  await checkCaret(p)
   assert.equal(await p.inputValue('#draft'), 'My edited result')
   assert.equal(await p.inputValue('#original'), 'Možeš li da proveriš MR do petka?')
   await p.click('#prior')
@@ -158,7 +182,6 @@ try {
         text,
         source: 'Microsoft Teams',
         target: 'invalid-test-target',
-        review: true,
       })
     }, text)
     await second.waitForFunction((s) => document.querySelector('#original').value === s, text)
@@ -210,10 +233,68 @@ try {
   await second.press('#original', combo)
   await second.waitForFunction(() => document.querySelector('#draft').readOnly)
   await second.fill('#original', '')
-  await second.waitForTimeout(1050)
+  await second.waitForTimeout(1950)
+  assert.equal(await second.isVisible('#progress'), false)
   assert.equal(await second.inputValue('#draft'), '')
   assert.equal(await second.isDisabled('#replace'), true)
   assert.ok(!(await second.innerText('#status')).includes('expired'))
+  // Test automatic translation independently of typing and replacement support.
+  await second.click('#preferences')
+  assert.equal(await second.isChecked('#auto'), false)
+  await second.check('#auto')
+  await second.click('#save')
+  await second.waitForSelector('#settings', { state: 'hidden' })
+  const automatic = requests.length
+  for (const [index, data] of [
+    { text: 'Selected text', source: 'TextEdit', target: 'selection' },
+    {
+      text: 'Prvi red\r\nDrugi red',
+      source: 'Microsoft Teams',
+      target: 'draft',
+      notice: 'Review the entire draft before replacing it.',
+    },
+    {
+      text: 'Teams selection',
+      source: 'Microsoft Teams',
+      target: 'teams',
+      notice: 'Teams selection will be checked before pasting.',
+    },
+    { text: 'Copy only', source: 'Browser', notice: 'Use Copy for this selection.' },
+  ].entries()) {
+    await app.evaluate(
+      ({ BrowserWindow }, data) => BrowserWindow.getAllWindows()[0].webContents.send('open', data),
+      data
+    )
+    const normalized = data.text.replaceAll('\r\n', '\n')
+    await second.waitForFunction(
+      (text) =>
+        document.querySelector('#original').value === text &&
+        document.querySelector('#draft').value.startsWith('Can you'),
+      normalized
+    )
+    assert.equal(requests.length, automatic + index + 1)
+    await checkCaret(second)
+    assert.equal(await second.isVisible('#progress'), false)
+    assert.equal(requests.at(-1).model, 'small')
+    assert.equal(requests.at(-1).messages[1].content, normalized)
+    assert.equal(await second.isEnabled('#replace'), !!data.target)
+  }
+  await second.click('#prior')
+  await second.waitForTimeout(400)
+  assert.equal(requests.length, automatic + 4)
+  await openDraft('   ')
+  await second.waitForTimeout(400)
+  assert.equal(requests.length, automatic + 4)
+  await second.click('#preferences')
+  await second.uncheck('#live')
+  await second.click('#save')
+  await second.waitForSelector('#settings', { state: 'hidden' })
+  await openDraft('Without typing mode')
+  await second.waitForFunction(() => document.querySelector('#draft').value.startsWith('Can you'))
+  assert.equal(requests.length, automatic + 5)
+  await openDraft('')
+  await second.waitForTimeout(400)
+  assert.equal(requests.length, automatic + 5)
   assert.ok(!readFileSync(join(dir, 'preferences.json'), 'utf8').includes('petka'))
   assert.equal(requests[1].messages[1].content, 'Možeš li da proveriš MR do petka?')
   if (process.platform === 'darwin') {
@@ -243,6 +324,42 @@ try {
       assert.equal(await selection(), text)
     }
   }
+  await app.close()
+  const editor = await launch(true)
+  const bar = app.windows().find((w) => w !== editor) ?? (await app.waitForEvent('window', { timeout: 5000 }))
+  bar.setDefaultTimeout(5000)
+  bar.on('pageerror', (e) => console.error(e.message))
+  const initial = requests.length
+  await bar.waitForSelector('#spark')
+  await bar.click('#spark')
+  await bar.waitForSelector('#models')
+  await bar.screenshot({ path: 'out/bar-preview.png', omitBackground: true })
+  assert.match(await bar.innerText('#model'), /small/)
+  await bar.click('#models')
+  await bar.getByText('Ollama · large').click()
+  assert.equal(requests.length, initial)
+  await bar.getByText('Make Concise').click()
+  await editor.waitForFunction(() => document.querySelector('#draft').value.startsWith('Could you'))
+  await checkCaret(editor)
+  assert.equal(requests.length, initial + 1)
+  assert.equal(requests.at(-1).model, 'large')
+  assert.match(requests.at(-1).messages[0].content, /Shorten/)
+  assert.equal(await editor.inputValue('#action'), 'Make Concise')
+  assert.equal(await editor.innerText('#run span'), 'Retry')
+  assert.equal(await editor.isEnabled('#replace'), true)
+  assert.equal(
+    JSON.parse(JSON.parse(readFileSync(join(dir, 'preferences.json'), 'utf8')).settings.defaultKey)[2],
+    'small'
+  )
+  await editor.click('#run')
+  await editor.waitForFunction(() => !document.querySelector('#draft').readOnly)
+  assert.equal(requests.length, initial + 2)
+  await editor.click('#preferences')
+  assert.equal(await editor.isChecked('#floating'), true)
+  await editor.uncheck('#floating')
+  await editor.click('#save')
+  await editor.waitForSelector('#settings', { state: 'hidden' })
+  assert.equal(JSON.parse(readFileSync(join(dir, 'preferences.json'), 'utf8')).settings.floating, false)
   console.log('Electron smoke passed with synthetic local models. No external requests.')
 } finally {
   if (app) await app.close().catch(() => {})
