@@ -152,6 +152,10 @@ export function accessHelp(info: MacAccess) {
   )
 }
 export type Api = {
+  updates: (
+    op: 'status' | 'enable' | 'disable' | 'check' | 'releases',
+    token?: string
+  ) => Promise<{ enabled: boolean; message: string }>
   mac: boolean
   catalog: (refresh?: boolean, early?: boolean) => Promise<Catalog>
   save: (data: Settings) => Promise<void>

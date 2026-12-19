@@ -94,6 +94,17 @@
       </div>
     </div>
     <details class="card"><summary>Performance</summary><p id="timings">No measurements yet.</p></details>
+    <details class="card" id="updates"><summary>GitHub updates</summary>
+      <p id="updateStatus" role="status"></p>
+      <p>Use a fine-grained token with Contents read access only to quick-english-assistant. Enable saves it immediately in protected storage. Updates download every six hours when available. Install from the tray menu.</p>
+      <input id="githubToken" type="password" autocomplete="off" placeholder="GitHub token" aria-label="GitHub updates token">
+      <div class="row">
+        <button id="enableUpdates">Enable</button>
+        <button id="checkUpdates" hidden>Check now</button>
+        <button id="disableUpdates" hidden>Disable</button>
+        <button class="link" id="releases">Releases @icon(arrow-up-right)</button>
+      </div>
+    </details>
     <h3>Connections</h3>
     <div class="card">
       <div class="row"><strong>ChatGPT</strong><span id="account"></span><div class="space"></div><button id="login">Continue with ChatGPT</button></div>

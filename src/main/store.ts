@@ -6,7 +6,7 @@ import { authorize, refreshSession, revoke, type Session } from './auth'
 import { adapters, claudeIdentity, type Connection } from './providers'
 import { type Provider, type Settings, type Catalog, labels, modelKey } from '../shared'
 
-type Secrets = { session?: Session; openai?: string; groq?: string }
+type Secrets = { github?: string; session?: Session; openai?: string; groq?: string }
 const atomic = (path: string, data: Buffer | string) => {
   writeFileSync(path + '.tmp', data, { mode: 0o600 })
   renameSync(path + '.tmp', path)
@@ -64,6 +64,12 @@ export class Store {
     atomic(this.secure, safeStorage.encryptString(JSON.stringify(data)))
     this.secrets = data
     this.invalidate()
+  }
+  get updateToken() {
+    return this.secrets.github
+  }
+  set updateToken(token: string | undefined) {
+    this.write({ ...this.secrets, github: token })
   }
   cancel() {
     this.login?.abort()

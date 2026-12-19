@@ -555,11 +555,31 @@ function connections() {
     keys.append(row)
   }
 }
+async function updateStatus(op: Parameters<Api['updates']>[0]) {
+  const token = input('githubToken')
+  const value = op === 'enable' ? token.value.trim() : undefined
+  token.value = ''
+  if (op === 'enable' || op === 'check') $('updateStatus').textContent = 'Checking GitHub…'
+  try {
+    const state = await api.updates(op, value)
+    $('updateStatus').textContent = state.message
+    $('checkUpdates').hidden = $('disableUpdates').hidden = !state.enabled
+    token.hidden = $('enableUpdates').hidden = state.enabled
+  } catch (error) {
+    $('updateStatus').textContent = 'Could not update settings.'
+    failure(error)
+  }
+}
+click('enableUpdates', () => updateStatus('enable'))
+click('disableUpdates', () => updateStatus('disable'))
+click('checkUpdates', () => updateStatus('check'))
+click('releases', () => updateStatus('releases'))
 function showSettings() {
   if (!cat) return
   stop()
   picker.close()
   settings.showModal()
+  void updateStatus('status')
   $('timings').textContent =
     [
       capture.visibleMs !== undefined
@@ -650,6 +670,7 @@ click('preferences', showSettings)
 click('setup', showSettings)
 click('configure', showSettings)
 settings.onclose = () => {
+  input('githubToken').value = ''
   $('keys').replaceChildren()
   if (signing) void api.connect('cancelLogin')
 }

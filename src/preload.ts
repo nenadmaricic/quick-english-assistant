@@ -6,6 +6,7 @@ const invoke = async (name: string, ...args: unknown[]) => {
   return reply.value
 }
 const api: Api = {
+  updates: (op, token) => invoke('updates', op, token),
   mac: process.platform === 'darwin',
   catalog: (r, early) => invoke('catalog', r, early),
   save: (s) => invoke('save', s),

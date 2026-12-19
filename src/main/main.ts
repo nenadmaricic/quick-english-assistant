@@ -16,6 +16,8 @@ import {
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { FloatingBar, beside, type BarRequest } from './floating'
+import { download, releases, type Download } from './releases'
+import { install } from './install'
 import { Store } from './store'
 import { Platform, macPrivacyPane } from './platform'
 import { adapters, choose, Generation, preference, ollamaAdapter } from './providers'
@@ -69,6 +71,7 @@ else {
   })
   app.on('before-quit', () => {
     quitting = true
+    checking?.abort()
     floating?.destroy()
     stop()
     store?.cancel()
@@ -336,6 +339,8 @@ async function invoke(name: string, a: any, b: any) {
   if (name === 'catalog') return store.catalog(!!a, !!b)
   if ((!test && !win.isVisible()) || busy) throw Error('Window unavailable.')
   switch (name) {
+    case 'updates':
+      return updates(a, b)
     case 'close':
       return close()
     case 'focus':
@@ -527,11 +532,99 @@ async function start() {
     }
   await open()
   await floating?.start()
+  if (app.isPackaged) {
+    setTimeout(() => void checkUpdates(), 15000).unref()
+    setInterval(() => void checkUpdates(), 6 * 60 * 60 * 1000).unref()
+  }
 }
 
+let checking: AbortController | undefined,
+  readyUpdate: Download | undefined,
+  updateMessage = ''
+async function checkUpdates() {
+  const token = store.updateToken
+  if (!token || checking || !app.isPackaged || quitting) return
+  const current = (checking = new AbortController())
+  updateMessage = 'Checking GitHub…'
+  try {
+    const result = await download(
+      token,
+      app.getVersion(),
+      join(app.getPath('userData'), 'updates'),
+      current.signal
+    )
+    if (current.signal.aborted) return
+    const notify = result && readyUpdate?.tag !== result.tag
+    readyUpdate = result
+    updateMessage = result
+      ? result.tag + ' ready. Close the editor and install from the tray menu.'
+      : 'Up to date.'
+    updateTray()
+    if (notify && Notification.isSupported())
+      new Notification({ title: 'Quick English update', body: updateMessage }).show()
+  } catch {
+    if (!current.signal.aborted)
+      updateMessage = 'Update check failed. Check repository access and network or download from Releases.'
+  } finally {
+    if (current === checking) checking = undefined
+  }
+}
+async function updates(op: string, token?: string) {
+  if (op === 'releases') await shell.openExternal(releases)
+  if (op === 'enable' || op === 'disable') {
+    if (op === 'enable' && (typeof token !== 'string' || !/^github_pat_[A-Za-z0-9_]{20,255}$/.test(token)))
+      throw Error('Use a fine-grained GitHub token with Contents read access.')
+    store.updateToken = op === 'enable' ? token : undefined
+    checking?.abort()
+    checking = readyUpdate = undefined
+    updateMessage = ''
+    updateTray()
+  }
+  if (op === 'enable' || op === 'check') await checkUpdates()
+  const enabled = !!store.updateToken
+  return {
+    enabled,
+    message:
+      'v' +
+      app.getVersion() +
+      ' · ' +
+      (!app.isPackaged
+        ? 'Development build'
+        : updateMessage || (enabled ? 'Auto-download on' : 'Auto-download off')),
+  }
+}
+async function installFromTray() {
+  if (!readyUpdate || win.isVisible() || busy || quitting) return
+  const update = readyUpdate
+  busy = true
+  floating?.hide()
+  try {
+    const { response } = await dialog.showMessageBox({
+      message: 'Install Quick English ' + update.tag + '?',
+      detail: 'Quick English will quit to apply the update.',
+      buttons: ['Install', 'Later'],
+      cancelId: 1,
+    })
+    if (response === 0) await install(update)
+  } catch {
+    dialog.showErrorBox(
+      'Update failed',
+      'Verify the app folder is writable or download the release manually.'
+    )
+  } finally {
+    busy = false
+    if (!quitting) floating?.wake()
+  }
+}
 function updateTray() {
   tray.setContextMenu(
     Menu.buildFromTemplate([
+      {
+        label: 'Install ' + (readyUpdate?.tag || 'update') + '…',
+        visible: !!readyUpdate,
+        enabled: !win.isVisible(),
+        click: () => void installFromTray(),
+      },
       { label: 'Open editor', click: () => void open() },
       { label: 'Settings…', click: () => void open('settings') },
       {
