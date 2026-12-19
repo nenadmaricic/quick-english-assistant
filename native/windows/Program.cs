@@ -164,7 +164,7 @@ class Bridge
         return new { anchor = new { id = anchorId, x = rect.X, y = rect.Y,
             width = rect.Width, height = rect.Height } };
     }
-    static object Execute(JsonElement request)
+    internal static object Execute(JsonElement request, Func<Process, bool> allowed)
     {
         string? op = request.GetProperty("op").GetString();
         bool instant = request.TryGetProperty("instant", out var mode) && mode.GetBoolean();
@@ -188,7 +188,7 @@ class Bridge
                 if (op == "probe") return new { };
                 return Error("Switch back to Teams and choose the action again.");
             }
-            if (!StandardProcess(process)) return Error("Elevated or protected window. Use manual copy and paste.");
+            if (!allowed(process)) return Error("Elevated or protected window. Use manual copy and paste.");
             element = AutomationElement.FocusedElement;
             if (!TrySelection(element, out range)) return Error("Select one passage or paste your text here.");
             bool same = previous != null && hwnd == priorWindow && priorField != null &&
@@ -229,7 +229,7 @@ class Bridge
             try
             {
                 using var doc = JsonDocument.Parse(line);
-                Console.WriteLine(JsonSerializer.Serialize(Execute(doc.RootElement)));
+                Console.WriteLine(JsonSerializer.Serialize(Execute(doc.RootElement, StandardProcess)));
             }
             catch
             {

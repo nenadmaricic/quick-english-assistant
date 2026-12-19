@@ -1,0 +1,29 @@
+name: Windows desktop
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: npm ci
+      - run: npm test
+      - name: Native capture and replacement in a simulated Teams field
+        run: dotnet run --project tests/windows/Fixture.csproj -c Release
+      - name: Editor and floating toolbar with offline model
+        if: success() || failure()
+        run: npm run smoke

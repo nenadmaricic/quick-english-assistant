@@ -6,3 +6,5 @@ native/windows/obj/
 .DS_Store
 *.log
 .env*
+tests/windows/bin/
+tests/windows/obj/
