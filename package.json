@@ -13,7 +13,8 @@
     "test:mac": "mkdir -p out && clang++ -std=c++17 -fobjc-arc tests/mac-selection.mm -framework Cocoa -framework Carbon -o out/mac-selection-test && out/mac-selection-test",
     "smoke": "npm run build && node scripts/smoke.mjs",
     "pack:mac": "npm run build && electron-builder --mac dir --arm64 && node scripts/sign-mac.mjs",
-    "pack:win": "npm run typecheck && node scripts/build.mjs win32 && electron-builder --win nsis --x64"
+    "pack:win": "npm run typecheck && node scripts/build.mjs win32 && electron-builder --win nsis --x64",
+    "release": "tsx scripts/release.ts"
   },
   "build": {
     "appId": "rs.quickenglish.assistant",

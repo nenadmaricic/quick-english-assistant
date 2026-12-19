@@ -4,7 +4,7 @@ A menu bar and system tray translator for macOS and Windows. Translate Serbian b
 
 ## First translation
 
-1. Open **Quick English Assistant.app** from **dist/mac-arm64**, or install **dist/Quick English Assistant Setup 0.1.0.exe** on Windows x64. These are local development builds. The Mac build is locally signed without notarization. The Windows installer is unsigned.
+1. Download a version from [private GitHub Releases](https://github.com/nenadmaricic/quick-english-assistant/releases). Extract the Apple Silicon ZIP or run the Windows x64 installer. For a local Mac build, open **Quick English Assistant.app** from **dist/mac-arm64**. The Mac build is locally signed without notarization. The Windows installer is unsigned.
 2. Click **Connect a provider** or the gear. Choose a connection below. No model needs to be installed for cloud use.
 3. Open **Choose model**. Search and select a model. Click the star (**Make default**) in the title bar to remember that exact provider, account and model. Enable **Settings → Editor → Translate automatically on open** to start translating each capture with that model. Changing the default turns this option off until you enable it again.
 4. Try “Možeš li da proveriš MR do petka?” in the Original box and click **Translate**. Edit the result. To compare, choose a second model and run again. **Previous result** swaps back to your edited draft. Switching the model by itself never submits the message.
@@ -14,6 +14,7 @@ A menu bar and system tray translator for macOS and Windows. Translate Serbian b
 | Action | macOS | Windows |
 | --- | --- | --- |
 | Capture selection or supported draft | ⌘⌥E | Ctrl+Shift+E |
+| Instant replacement in Teams (opt in) | ⌘⌥⇧E | Ctrl+Alt+Shift+E |
 | Search models | ⌘K | Ctrl+K |
 | Run or stop | ⌘Return | Ctrl+Enter |
 | Translate and replace, or replace with the current result | ⌘⇧Return | Ctrl+Shift+Enter |
@@ -30,6 +31,13 @@ Close the editor with Esc, then focus a draft or select text in the Microsoft Te
 Right-click the sparkle or click × to dismiss it for the current selection. To switch it off, use **Floating toolbar in Teams** in the tray while the editor is closed or **Settings → Editor → Show floating toolbar in Teams only**. When enabled, the helper checks the foreground app while the editor is hidden. It checks field focus, selection ranges and positions only in Teams. This check does not retrieve message text, send keys, use the clipboard or submit a request. Opening the menu and choosing a model do not submit the draft.
 
 Placement depends on accessibility support. When Teams on macOS only exposes its window, the button can appear at the lower edge even when the compose box is hidden. Some apps expose no usable position. Use the shortcut in those apps.
+
+## Writing preferences
+
+- **Writing style** applies Natural, Professional, Technical or Casual wording across providers. Explicit actions take priority.
+- **Personal dictionary** accepts one name to keep per line, or a pair such as `zahtev = request`. It lives in local preferences. Only matching terms are included in the model prompt.
+- **Detect English** uses local word and script hints. English drafts switch to **Fix English**. Serbian and uncertain text use **Translate to English**. A manual choice or toolbar action takes priority for that draft.
+- **Instant replacement in Teams** requires a saved default. Close the editor, focus the unsent draft and press the instant shortcut. It sends the selected text or whole draft to that model and immediately replaces it after checking focus and text. Press again during translation to cancel. Changing the default disables instant replacement. Review the unsent draft for errors or lost formatting.
 
 ## Performance
 
@@ -97,3 +105,17 @@ Before wider use, test TextEdit or Notepad, Teams, Outlook, Slack and Chrome on 
 ### Mac signing
 
 `npm run pack:mac` signs both the helper and the app. Set `QEA_MAC_IDENTITY` to a Keychain signing identity to use it. Otherwise this Mac creates a persistent local identity in `~/.config/quick-english-release/mac-signing.p12`. Keep the directory private and back it up securely. File permissions protect this key, the P12 transport password is public. A temporary build keychain is deleted after signing. The first switch from ad hoc signing may require renewing selection access. Keep using the same identity for updates. Local signing does not provide Apple notarization.
+
+## Versions and updates
+
+Sign in to GitHub with an account that can read this private repository. **Settings → GitHub updates → Releases** opens the download history. To opt into automatic downloads, paste a fine-grained token limited to **quick-english-assistant** with **Contents** read-only access and click **Enable**. This immediately saves the token using OS-protected storage. **Disable** removes it.
+
+The packaged app checks on startup and every six hours. It verifies an Ed25519 signature on SHA256SUMS, then checks the version, platform and file hash. Close the editor and choose **Install v…** in the menu bar or tray. Mac installation also checks the current signing requirement and needs a writable app folder. Manual downloads remain available if an update fails.
+
+### Publishing from the signing Mac
+
+Use a clean main branch and the build tools above. Back up `~/.config/quick-english-release/` securely. It holds the Mac signing identity and `update.pem`, the private release key matching the public key in the app. Keep both out of Git. The publisher uses the Git credential helper or GH_TOKEN and requires write access to the private repository.
+
+Run `npm run release -- patch` for fixes, `npm run release -- minor` for features or `npm run release -- major` for a major version. The command bumps both package files, runs local checks, builds and signs the downloads in `dist/releases/vX.Y.Z`, commits the version, pushes main and an annotated tag together and verifies GitHub's uploaded checksums before publishing the draft. Use `npm run release -- resume` after an interrupted upload, with the same local artifacts and tagged HEAD.
+
+The Windows workflow uses a synthetic WPF edit control in a process named ms-teams to exercise UI Automation. Electron smoke tests use simulated input and an offline provider. Validate actual Microsoft Teams separately with an unsent test draft, both with and without a selection. Change the draft mid-translation to check stale replacement refusal.
