@@ -110,6 +110,7 @@ int main(){
         // Selection wins, even if Teams reports only a caret via accessibility.
         id caretRange=CFBridgingRelease(AXValueCreate(kAXValueTypeCFRange,&caret));
         id selection=CFBridgingRelease(AXValueCreate(kAXValueTypeCFRange,&selected));
+        assert([selection isEqual:CFBridgingRelease(AXValueCreate(kAXValueTypeCFRange,&selected))]);
         clearTarget();
         original=@"Draft";
         selectionRange=caretRange;
@@ -135,8 +136,14 @@ int main(){
         auto none=^NSString *(bool *empty){ *empty=true; return nil; };
         auto failed=^NSString *(bool *){ return nil; };
         clearTarget();
-        assert([captureText(@"first",nil,true,fresh,draft) isEqual:@"first"]);
-        assert(!whole && drafts==0);
+        assert([captureText(@"first",nil,true,fresh,draft) isEqual:@"second"]);
+        assert(copied && !whole && drafts==0);
+        clearTarget();
+        assert([captureText(@"first",selection,true,failed,draft) isEqual:@"first"]);
+        assert(copied && !whole && drafts==0);
+        clearTarget();
+        assert([captureText(@"first",selection,false,fresh,draft) isEqual:@"first"]);
+        assert(!copied && !whole && drafts==0);
         clearTarget();
         assert([captureText(nil,caretRange,true,fresh,draft) isEqual:@"second"]);
         assert(copied && !whole && drafts==0);
@@ -211,6 +218,28 @@ int main(){
         clearTarget();
         assert([captureText(nil,nil,true,read,^NSString *{assert(false);return nil;}) isEqual:@"Здраво"]);
         assert(!whole && copied);
+        // A Teams selection with a valid AX range must also go through the
+        // verified paste path. Exercise a substring between two untouched spans.
+        clearTarget();
+        editor.string=@"Before · Sastanak je sutra. · After";
+        NSRange middle=[editor.string rangeOfString:@"Sastanak je sutra."];
+        editor.selectedRange=middle;
+        CFRange axMiddle=CFRangeMake(middle.location,middle.length);
+        selectionRange=CFBridgingRelease(AXValueCreate(kAXValueTypeCFRange,&axMiddle));
+        original=captureText(@"Sastanak je sutra.\u200B",selectionRange,true,read,draft);
+        assert(copied && !whole && [original isEqual:@"Sastanak je sutra."]);
+        auto verifyMiddle=^bool{ return [original isEqual:read(nullptr)]; };
+        auto replaceMiddle=^bool{
+            [editor insertText:[board stringForType:NSPasteboardTypeString] replacementRange:editor.selectedRange];
+            return true;
+        };
+        editor.selectedRange=NSMakeRange(0,6);
+        assert(!paste(board,@"The meeting is tomorrow.",verifyMiddle,focused,replaceMiddle));
+        editor.selectedRange=middle;
+        assert(paste(board,@"The meeting is tomorrow.",verifyMiddle,focused,replaceMiddle));
+        assert([editor.string isEqual:@"Before · The meeting is tomorrow. · After"]);
+        assert([[board stringForType:NSPasteboardTypeString] isEqual:@"Prior text"]);
+        editor.selectedRange=NSMakeRange(0,6);
         assert(!keyboardDraft(^bool(CGKeyCode,CGEventFlags){return false;},read));
         assert(!keyboardDraft(move,fresh)); // More than one character fails the caret check.
         editor.string=@"";

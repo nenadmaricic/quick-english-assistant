@@ -249,6 +249,22 @@ test('verified Teams copies and whole drafts keep a one-use replacement target',
   await assert.rejects(platform.replace(whole.target, 'stale'), /expired/)
 })
 
+test('unchanged instant results release the native selection without pasting', async () => {
+  const platform = new Platform('')
+  const commands: string[] = []
+  Object.defineProperty(platform, 'command', {
+    value: async (op: string) => {
+      commands.push(op)
+      return { text: 'Already English', copied: true, replace: true }
+    },
+  })
+  const selection = await platform.capture(undefined, true)
+  assert.ok(selection.target)
+  await platform.discardTarget()
+  await assert.rejects(platform.replace(selection.target, 'Other', true), /expired/)
+  assert.deepEqual(commands, ['capture', 'clear'])
+})
+
 test('floating controls stay in the work area and clear the selection', () => {
   const area = { x: -1200, y: -200, width: 1200, height: 900 }
   for (const [width, height] of [

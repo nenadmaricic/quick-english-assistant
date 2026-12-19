@@ -249,7 +249,8 @@ async function instantReplace() {
   instantPhase = 'capturing'
   const cancelled = () => quitting || instantPhase === 'cancelled'
   let text = '',
-    result = ''
+    result = '',
+    unchanged = false
   try {
     floating?.showProgress('Reading')
     tray.setToolTip('Translating in Teams… Press the shortcut again to cancel.')
@@ -262,8 +263,19 @@ async function instantReplace() {
     const action = defaultAction(text, store.settings.detect)
     floating?.showProgress(action === 'Fix English' ? 'Editing' : 'Translating')
     result = await run({ id: 'instant', key, text, action, checkId }, true)
-    if (cancelled() || result === text) return
+    if (cancelled()) return
+    // Providers trim their responses. Keep spaces and line breaks at the
+    // edges of the selection so adjacent words don't run together.
+    result = text.replace(text.trim(), () => result)
     check(result)
+    if (result === text) {
+      await platform.discardTarget()
+      if (!cancelled()) {
+        unchanged = true
+        floating?.showProgress('No changes')
+      }
+      return
+    }
     instantPhase = 'pasting'
     floating?.showProgress('Replacing')
     await platform.replace(captured.target, result, true)
@@ -274,11 +286,13 @@ async function instantReplace() {
     instantPhase = 'idle'
     busy = false
     if (!quitting) {
-      floating?.hide()
       tray.setToolTip('Quick English Assistant')
-      platform.clear()
-      platform.warm()
-      floating?.wake()
+      if (!unchanged) {
+        floating?.hide()
+        platform.clear()
+        platform.warm()
+        floating?.wake()
+      }
     }
   }
 }

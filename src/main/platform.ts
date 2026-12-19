@@ -116,6 +116,12 @@ export class Platform {
       this.clear()
     }
   }
+  // Drop the native selection but keep foreground events for the brief status panel.
+  async discardTarget() {
+    if (!this.target) return
+    this.target = undefined
+    await this.command('clear')
+  }
   async permission() {
     await this.observing
     // Recheck permissions on a fresh process unless a replacement is pending.

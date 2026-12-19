@@ -136,6 +136,7 @@ export class FloatingBar {
   }
   showProgress(phase: InstantProgress) {
     if (this.bar.isDestroyed()) return
+    if (this.progress === 'No changes' && phase !== this.progress) this.hide()
     // Reuse the already loaded, non-activating panel. Invalidate any pending
     // toolbar probe/menu without disturbing the capture or moving the caret.
     if (!this.progress) {
@@ -158,6 +159,13 @@ export class FloatingBar {
       this.anchor = undefined
     }
     this.progress = phase
+    if (phase === 'No changes') {
+      clearTimeout(this.timer)
+      this.timer = setTimeout(() => {
+        this.hide()
+        this.wake()
+      }, 1400)
+    }
     if (!this.loaded || !this.inTeams) return
     this.bar.webContents.send('bar-state', phase)
     if (!this.options.test && !this.bar.isVisible()) this.bar.showInactive()
@@ -172,6 +180,7 @@ export class FloatingBar {
     if (!this.bar.isDestroyed()) this.bar.destroy()
   }
   hide() {
+    if (this.progress === 'No changes') clearTimeout(this.timer)
     this.cycle++
     this.menu = undefined
     this.anchor = undefined
@@ -241,7 +250,7 @@ export class FloatingBar {
     } finally {
       this.polling = false
       // A slow fallback also recovers from missed notifications after sleep.
-      if (!this.bar.isDestroyed() && this.options.enabled())
+      if (!this.bar.isDestroyed() && !this.progress && this.options.enabled())
         this.timer = setTimeout(
           () => void this.poll(),
           this.inTeams === false ? 15000 : this.anchor ? 330 : 520

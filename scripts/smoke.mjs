@@ -541,6 +541,29 @@ try {
   respondLate()
   await noProgress()
   assert.equal(await app.evaluate(() => globalThis.replacements.length), 1)
+  // Simulate selecting a phrase including its trailing separator. A model
+  // returning the same words must not trigger a paste or silently disappear.
+  await app.evaluate(async () => {
+    const platform = globalThis.platform
+    const capture = platform.capture
+    platform.capture = async () => ({ target: 'test-target', text: ' Can you check the MR by Friday? ' })
+    platform.onTeamsChange(true)
+    await globalThis.instantReplace()
+    platform.capture = capture
+  })
+  await expectPhase('✓ No changes')
+  assert.equal(await bar.isVisible('.spinner'), false)
+  assert.equal(await app.evaluate(() => globalThis.replacements.length), 1)
+  await noProgress()
+  await app.evaluate(async () => {
+    const platform = globalThis.platform
+    const capture = platform.capture
+    platform.capture = async () => ({ target: 'test-target', text: ' Možeš li da proveriš MR do petka? ' })
+    platform.onTeamsChange(true)
+    await globalThis.instantReplace()
+    platform.capture = capture
+  })
+  assert.equal(await app.evaluate(() => globalThis.replacements.at(-1)), ' Can you check the MR by Friday? ')
   // Losing focus after the translation must never cause a second request or
   // leave an active replacement target. Recovery is explicitly requested.
   const beforeFailure = requests.length

@@ -280,17 +280,21 @@ static void clearTarget(){copied=whole=selectedDraft=false;app=nil;field=nil;win
 // Never expand a known nonempty selection to the full draft if reading it failed.
 static NSString *captureText(NSString *selected, id range, bool inTeams,
                               NSString *(^copy)(bool *), NSString *(^readDraft)()){
-    if(selected.length && !(inTeams && collapsed(range) && markerOnly(selected))){
-        copied=inTeams && (!range || collapsed(range));
-        return selected;
-    }
+    bool hasSelection=selected.length && !(inTeams && collapsed(range) && markerOnly(selected));
     bool empty=false;
     if(inTeams){
+        // Teams can expose an AX range and a writable AXSelectedText while the
+        // actual composer uses a different selection. Use the same plain-text
+        // representation for capture and the final pre-paste check.
         NSString *text=copy(&empty);
         if(text.length){
             copied=true;
             return text;
         }
+    }
+    if(hasSelection){
+        copied=inTeams; // Even an AX-only capture must pass a fresh Copy before paste.
+        return selected;
     }
     if(range && !collapsed(range)) return nil;
     if(inTeams && !empty) return nil;
@@ -460,6 +464,12 @@ static NSDictionary *execute(NSDictionary *request){
         if(!original.length){
             if(teams()) return error(@"Couldn’t read the Teams draft. Click inside the message, or press ⌘A there before the shortcut.");
             return error(@"No editable draft found. Select text first or paste it here.");
+        }
+        // A caret reported before Copy can resolve to the real selection when
+        // the shortcut modifiers are released. Pin that range for subsequent checks.
+        if(copied && !whole && (!selectionRange || collapsed(selectionRange))){
+            id current=attribute(field,kAXSelectedTextRangeAttribute);
+            if(current && !collapsed(current)) selectionRange=current;
         }
         bool replace=whole ? sameFocus() && (teams() || writable(field,kAXSelectedTextRangeAttribute)) :
             (copied || (selectionRange && !collapsed(selectionRange))) && same();

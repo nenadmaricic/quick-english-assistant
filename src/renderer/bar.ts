@@ -74,6 +74,15 @@ api.listen((value) => {
   main.hidden = !value || typeof value === 'string'
   $('spark').hidden = value !== null
   $('instant').hidden = typeof value !== 'string'
+  const done = value === 'No changes'
+  document.querySelector<HTMLElement>('.spinner')!.hidden = done
+  if (done) {
+    clearInterval(timer)
+    timer = undefined
+    $('elapsed').textContent = ''
+    $('phase').textContent = '✓ No changes'
+    return
+  }
   if (typeof value === 'string') {
     $('phase').textContent = value + '…'
     if (timer === undefined) {
