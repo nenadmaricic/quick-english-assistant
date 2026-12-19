@@ -417,7 +417,8 @@ static NSDictionary *execute(NSDictionary *request){
     NSString *op=request[@"op"];
     if([op isEqual:@"clear"]){clearTarget();return @{};}
     if([op isEqual:@"permission"]) return @{@"trusted":AXIsProcessTrusted() ? @YES : @NO};
-    if([op isEqual:@"probe"]) watchForeground();
+    if([op isEqual:@"probe"] || ([op isEqual:@"capture"] && [request[@"instant"] boolValue]))
+        watchForeground();
     if(!AXIsProcessTrusted())return error(@"macOS blocked selection access. Check Settings → Selection access, or paste with ⌘V.");
     bool inspecting=[op isEqual:@"probe"];
     if(inspecting || [op isEqual:@"capture"]){

@@ -179,7 +179,7 @@ class Bridge
         if (op == "clear") { Clear(); return new { }; }
         if (op == "capture" || op == "probe")
         {
-            if (op == "probe") WatchForeground();
+            if (op == "probe" || instant) WatchForeground();
             var previous = anchorId;
             var priorWindow = hwnd;
             var priorField = element;

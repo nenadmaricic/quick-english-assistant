@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { once } from 'node:events'
 const dir = mkdtempSync(join(tmpdir(), 'quick-english-test-'))
 const requests = []
-let releaseSlow
+let releaseSlow, holdInstant
 async function checkCaret(page) {
   assert.ok(
     await page
@@ -40,7 +40,10 @@ const server = createServer(async (req, res) => {
           job.model === 'small' ? 'Can you check the MR by Friday?' : 'Could you review the MR by Friday?',
       },
     })
-  if (job.model === 'slow') {
+  if (holdInstant) {
+    holdInstant(respond)
+    holdInstant = undefined
+  } else if (job.model === 'slow') {
     res.write(JSON.stringify({ done: false, message: { content: 'Partial text' } }) + '\n')
     releaseSlow = respond
   } else respond()
@@ -466,11 +469,78 @@ try {
     await cancel
   })
   assert.deepEqual(await app.evaluate(() => globalThis.replacements), [])
-  await app.evaluate(() => globalThis.instantReplace())
+  // Keep the capture, model and paste pending independently. The progress
+  // panel must work even with the optional Teams toolbar switched off.
+  const expectPhase = (phase) =>
+    bar.waitForFunction(
+      (text) =>
+        !document.querySelector('#instant').hidden && document.querySelector('#phase').textContent === text,
+      phase
+    )
+  const noProgress = () => bar.waitForSelector('#instant', { state: 'hidden' })
+  const delayInstant = () =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error('No instant model request')), 8000)
+      holdInstant = (release) => {
+        clearTimeout(timer)
+        resolve(release)
+      }
+    })
+  const delayed = delayInstant()
+  await app.evaluate(() => {
+    const platform = globalThis.platform
+    const capture = platform.capture
+    const replace = platform.replace
+    platform.capture = async (...args) => {
+      await new Promise((resolve) => (globalThis.resumeCapture = resolve))
+      platform.capture = capture
+      return capture(...args)
+    }
+    platform.replace = async (...args) => {
+      await new Promise((resolve) => (globalThis.resumePaste = resolve))
+      platform.replace = replace
+      return replace(...args)
+    }
+    platform.onTeamsChange(true)
+    globalThis.runningInstant = globalThis.instantReplace()
+  })
+  await expectPhase('Reading…')
+  await app.evaluate(() => globalThis.resumeCapture())
+  await expectPhase('Translating…')
+  await bar.waitForFunction(() => document.querySelector('#elapsed').textContent.endsWith('s'))
+  const respond = await delayed
+  assert.ok(!(await bar.innerText('#instant')).includes('First line'))
+  assert.equal(await bar.isVisible('#spark'), false)
+  await bar.screenshot({ path: 'out/instant-progress.png', omitBackground: true })
+  await app.evaluate(() => globalThis.platform.onTeamsChange(false))
+  await noProgress()
+  await app.evaluate(() => globalThis.platform.onTeamsChange(true))
+  await expectPhase('Translating…')
+  respond()
+  await expectPhase('Replacing…')
+  await app.evaluate(async () => {
+    globalThis.resumePaste()
+    await globalThis.runningInstant
+  })
+  await noProgress()
   assert.deepEqual(await app.evaluate(() => globalThis.replacements), ['Can you check the MR by Friday?'])
   assert.match(requests.at(-1).messages[0].content, /technical English/)
   assert.match(requests.at(-1).messages[0].content, /Start/)
   assert.doesNotMatch(requests.at(-1).messages[0].content, /private/)
+  const delayedCancel = delayInstant()
+  await app.evaluate(() => {
+    globalThis.platform.onTeamsChange(true)
+    globalThis.runningInstant = globalThis.instantReplace()
+  })
+  await expectPhase('Translating…')
+  const respondLate = await delayedCancel
+  await app.evaluate(async () => {
+    await globalThis.instantReplace()
+    await globalThis.runningInstant
+  })
+  respondLate()
+  await noProgress()
+  assert.equal(await app.evaluate(() => globalThis.replacements.length), 1)
   // Losing focus after the translation must never cause a second request or
   // leave an active replacement target. Recovery is explicitly requested.
   const beforeFailure = requests.length
@@ -482,6 +552,7 @@ try {
     await globalThis.reviewInstant()
   })
   await editor.waitForFunction(() => document.querySelector('#status').textContent.includes('lost focus'))
+  await noProgress()
   assert.equal(await editor.inputValue('#original'), 'First line\nSecond line')
   assert.equal(await editor.inputValue('#draft'), 'Can you check the MR by Friday?')
   assert.equal(await editor.isEnabled('#copy'), true)

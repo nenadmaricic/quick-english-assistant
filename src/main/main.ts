@@ -94,6 +94,13 @@ else {
 // A single account check may overlap only the capture that started it.
 let preflight: { key: string; started: number; check: ReturnType<Store['connection']> } | undefined
 let preparing: AbortController | undefined
+function startAccountCheck(key: string) {
+  if (!key || !store.hasClaudeModel(key)) return
+  const check = store.connection('claude', AbortSignal.timeout(12000))
+  void check.catch(() => {}) // Capture can fail or be cancelled before the check is consumed.
+  preflight = { key, started: performance.now(), check }
+  return epoch
+}
 function stop() {
   preflight = undefined
   preparing?.abort()
@@ -115,8 +122,8 @@ async function open(
   ready = false,
   request?: BarRequest
 ) {
-  floating?.hide()
   if (busy) return
+  floating?.hide()
   if (win.isMinimized() && mode !== 'capture') win.restore()
   if (win.isVisible() && !ready) {
     if (mode === 'settings') win.webContents.send('settings')
@@ -153,12 +160,7 @@ async function open(
       data.visibleMs = Math.round(performance.now() - start)
     }
     const key = request?.choice.key ?? (store.settings.auto ? store.settings.defaultKey : '')
-    if (key && store.hasClaudeModel(key)) {
-      const check = store.connection('claude', AbortSignal.timeout(12000))
-      void check.catch(() => {}) // Capture can fail or be cancelled before the check is consumed.
-      preflight = { key, started: performance.now(), check }
-      data.checkId = epoch
-    }
+    data.checkId = startAccountCheck(key)
     const captureStart = performance.now()
     try {
       const captured = await platform.capture(request?.anchor.id)
@@ -236,6 +238,7 @@ function instantError(error: unknown, text: string, result: string) {
 async function instantReplace() {
   if (instantPhase === 'capturing' || instantPhase === 'translating') {
     instantPhase = 'cancelled'
+    floating?.hide()
     stop()
     return
   }
@@ -244,28 +247,34 @@ async function instantReplace() {
   forgetRecovery()
   busy = true
   instantPhase = 'capturing'
-  floating?.hide()
-  tray.setToolTip('Translating in Teams… Press the shortcut again to cancel.')
   const cancelled = () => quitting || instantPhase === 'cancelled'
   let text = '',
     result = ''
   try {
+    floating?.showProgress('Reading')
+    tray.setToolTip('Translating in Teams… Press the shortcut again to cancel.')
+    const checkId = startAccountCheck(key)
     const captured = await platform.capture(undefined, true)
     if (cancelled()) return
     if (!captured.target) throw Error('No editable selection.')
     text = captured.text
     instantPhase = 'translating'
-    result = await run({ id: 'instant', key, text, action: defaultAction(text, store.settings.detect) }, true)
+    const action = defaultAction(text, store.settings.detect)
+    floating?.showProgress(action === 'Fix English' ? 'Editing' : 'Translating')
+    result = await run({ id: 'instant', key, text, action, checkId }, true)
     if (cancelled() || result === text) return
     check(result)
     instantPhase = 'pasting'
+    floating?.showProgress('Replacing')
     await platform.replace(captured.target, result, true)
   } catch (error) {
     if (!cancelled()) instantError(error, text, result)
   } finally {
+    preflight = undefined
     instantPhase = 'idle'
     busy = false
     if (!quitting) {
+      floating?.hide()
       tray.setToolTip('Quick English Assistant')
       platform.clear()
       platform.warm()

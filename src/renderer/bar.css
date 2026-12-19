@@ -42,6 +42,37 @@ svg {
   flex: none;
   stroke-width: 1.8;
 }
+#instant {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px;
+  padding: 0 10px;
+  height: 31px;
+  border-radius: 16px;
+  font-size: 12px;
+  font-weight: 500;
+  color: white;
+  background: #4331bb;
+  box-shadow: 0 1px 4px #11142c42;
+}
+.mac #instant {
+  background: #0063cc;
+}
+.spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #ffffff66;
+  border-top-color: white;
+  border-right-color: white;
+  border-radius: 50%;
+}
+#elapsed {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.9;
+}
 #spark {
   margin: 2px;
   justify-content: center;
@@ -132,6 +163,14 @@ footer span {
   margin-right: auto;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .spinner {
+    animation: spin 0.85s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
   main {
     animation: appear 0.1s ease-out;
   }

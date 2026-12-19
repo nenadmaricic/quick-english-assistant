@@ -121,6 +121,8 @@ export type BarMenu = {
   models: { key: string; label: string; provider: string }[]
   key: string
 }
+export type InstantProgress = 'Reading' | 'Translating' | 'Editing' | 'Replacing'
+export type BarState = BarMenu | InstantProgress | null | false
 export type Capture = {
   recoveredResult?: string
   checkId?: number

@@ -6,6 +6,7 @@ import {
   type BarMenu,
   type BarChoice,
   type Catalog,
+  type InstantProgress,
   customActions,
   labels,
   modelKey,
@@ -49,6 +50,7 @@ export class FloatingBar {
   private polling = false
   private inTeams?: boolean
   private loaded = false
+  private progress?: InstantProgress
 
   constructor(private options: Options) {
     const bar = (this.bar = new BrowserWindow({
@@ -86,6 +88,7 @@ export class FloatingBar {
       if (
         event.sender !== bar.webContents ||
         event.senderFrame?.url !== pathToFileURL(page).href ||
+        this.progress ||
         !this.anchor ||
         !options.enabled()
       )
@@ -115,15 +118,52 @@ export class FloatingBar {
   async start() {
     await this.bar.loadFile(page)
     this.loaded = true
+    if (this.progress) this.showProgress(this.progress)
     this.wake()
   }
   foreground(active?: boolean) {
     this.inTeams = active
+    if (this.progress) {
+      if (active) this.showProgress(this.progress)
+      else if (!this.bar.isDestroyed()) {
+        this.bar.webContents.send('bar-state', false)
+        if (this.bar.isVisible()) this.bar.hide()
+      }
+      return
+    }
     if (active === false && this.anchor) this.hide()
     this.wake()
   }
+  showProgress(phase: InstantProgress) {
+    if (this.bar.isDestroyed()) return
+    // Reuse the already loaded, non-activating panel. Invalidate any pending
+    // toolbar probe/menu without disturbing the capture or moving the caret.
+    if (!this.progress) {
+      this.cycle++
+      clearTimeout(this.timer)
+      this.menu = undefined
+      this.bar.setIgnoreMouseEvents(true)
+      const width = 162,
+        height = 39
+      if (this.anchor) this.bar.setBounds(beside(this.anchor, width, height))
+      else {
+        const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+        this.bar.setBounds({
+          x: area.x + Math.round((area.width - width) / 2),
+          y: area.y + 12,
+          width,
+          height,
+        })
+      }
+      this.anchor = undefined
+    }
+    this.progress = phase
+    if (!this.loaded || !this.inTeams) return
+    this.bar.webContents.send('bar-state', phase)
+    if (!this.options.test && !this.bar.isVisible()) this.bar.showInactive()
+  }
   wake() {
-    if (!this.loaded || this.polling || this.bar.isDestroyed()) return
+    if (!this.loaded || this.polling || this.progress || this.bar.isDestroyed()) return
     clearTimeout(this.timer)
     if (this.options.enabled()) this.timer = setTimeout(() => void this.poll(), 0)
   }
@@ -138,7 +178,9 @@ export class FloatingBar {
     if (!this.bar.isDestroyed()) {
       this.bar.webContents.send('bar-state', false)
       if (this.bar.isVisible()) this.bar.hide()
+      if (this.progress) this.bar.setIgnoreMouseEvents(false)
     }
+    this.progress = undefined
   }
   private position() {
     if (!this.anchor) return
@@ -182,7 +224,7 @@ export class FloatingBar {
       }
       const raw = await this.options.probe()
       if (this.bar.isDestroyed() || cycle !== this.cycle || !this.options.enabled()) return
-      if (this.inTeams === false && raw) this.inTeams = true
+      if (raw) this.inTeams = true
       if (!raw || ![raw.x, raw.y, raw.width, raw.height].every(Number.isFinite)) {
         if (this.anchor) this.hide()
         if (!raw) this.dismissed = undefined

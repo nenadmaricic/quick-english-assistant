@@ -1,10 +1,10 @@
-import type { BarChoice, BarMenu } from '../shared'
+import type { BarChoice, BarMenu, BarState } from '../shared'
 const api = (
   window as typeof window & {
     quickBar: {
       mac: boolean
       send: (name: string, choice?: BarChoice) => void
-      listen: (cb: (menu: BarMenu | null | false) => void) => void
+      listen: (cb: (state: BarState) => void) => void
     }
   }
 ).quickBar
@@ -69,9 +69,24 @@ document.addEventListener('contextmenu', (e) => {
   api.send(main.hidden ? 'dismiss' : 'collapse')
 })
 document.addEventListener('mousedown', (e) => e.preventDefault())
+let timer: ReturnType<typeof setInterval> | undefined
 api.listen((value) => {
-  main.hidden = !value
+  main.hidden = !value || typeof value === 'string'
   $('spark').hidden = value !== null
+  $('instant').hidden = typeof value !== 'string'
+  if (typeof value === 'string') {
+    $('phase').textContent = value + '…'
+    if (timer === undefined) {
+      const start = performance.now()
+      $('elapsed').textContent = ''
+      timer = setInterval(() => {
+        $('elapsed').textContent = Math.floor((performance.now() - start) / 1000) + 's'
+      }, 1000)
+    }
+    return
+  }
+  clearInterval(timer)
+  timer = undefined
   if (!value) return
   menu = value
   selected = value.key
