@@ -529,3 +529,12 @@ input[type='checkbox'] {
     animation: spin 0.8s linear infinite;
   }
 }
+
+#profile {
+  position: static;
+  appearance: auto;
+  width: auto;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+}

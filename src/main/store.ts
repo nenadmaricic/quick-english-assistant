@@ -25,6 +25,7 @@ export class Store {
   private preferred?: Promise<Catalog>
   settings: Settings = {
     shortcut: process.platform === 'darwin' ? 'Command+Option+E' : 'Control+Shift+E',
+    profile: 'Natural',
     custom: '',
     defaultKey: '',
     floating: true,

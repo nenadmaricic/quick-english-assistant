@@ -4,7 +4,7 @@ A menu bar and system tray translator for macOS and Windows. Translate Serbian b
 
 ## First translation
 
-1. Open **Quick English Assistant.app** from **dist/mac-arm64**, or install **dist/Quick English Assistant Setup 0.1.0.exe** on Windows x64. These are local development builds. The Mac build has an ad hoc signature and no notarization. The Windows installer is unsigned.
+1. Open **Quick English Assistant.app** from **dist/mac-arm64**, or install **dist/Quick English Assistant Setup 0.1.0.exe** on Windows x64. These are local development builds. The Mac build is locally signed without notarization. The Windows installer is unsigned.
 2. Click **Connect a provider** or the gear. Choose a connection below. No model needs to be installed for cloud use.
 3. Open **Choose model**. Search and select a model. Click the star (**Make default**) in the title bar to remember that exact provider, account and model. Enable **Settings → Editor → Translate automatically on open** to start translating each capture with that model. Changing the default turns this option off until you enable it again.
 4. Try “Možeš li da proveriš MR do petka?” in the Original box and click **Translate**. Edit the result. To compare, choose a second model and run again. **Previous result** swaps back to your edited draft. Switching the model by itself never submits the message.
@@ -57,7 +57,7 @@ To change the global shortcut, enter modifiers and a letter or digit in Settings
 
 ### macOS shows an enabled switch but selection is blocked
 
-The packaged local build is ad hoc signed. Rebuilding changes its signing identity. An enabled entry can refer to an older copy. Use **Settings → Selection access → Show app in Finder** to identify the exact bundle. Quit Quick English Assistant from the menu bar. In the macOS permission pane, select only the old Quick English Assistant entry, remove it with **−**, and add the current bundle with **+**. Reopen the same bundle from Finder and check **Selection access**. If it shows **Helper blocked**, macOS recognizes the app but its helper still cannot capture selections. Manual paste works independently of this permission.
+Switching signing identities can invalidate a previous permission. An enabled entry can refer to an older copy. Use **Settings → Selection access → Show app in Finder** to identify the exact bundle. Quit Quick English Assistant from the menu bar. In the macOS permission pane, select only the old Quick English Assistant entry, remove it with **−**, and add the current bundle with **+**. Reopen the same bundle from Finder and check **Selection access**. If it shows **Helper blocked**, macOS recognizes the app but its helper still cannot capture selections. Manual paste works independently of this permission.
 
 ## Connections
 
@@ -84,7 +84,7 @@ npm start
 - **npm run typecheck** checks application and test TypeScript.
 - **npm run test:mac** checks native Copy fallback and restoration using a private macOS pasteboard.
 - **npm run smoke** opens Electron using a temporary profile and loopback model simulator. It checks draft recovery, cancellation, defaults, custom prompts and restart. It does not contact real providers.
-- **npm run pack:mac** builds and ad hoc signs an Apple Silicon app on macOS.
+- **npm run pack:mac** builds and signs an Apple Silicon app on macOS.
 - **npm run pack:win** builds the Windows x64 helper and NSIS installer. The build can also run on Apple Silicon with the .NET 10 SDK.
 - **src/main/providers.ts** defines the common adapter contract. Providers list models and generate text. **src/main/store.ts** binds models to accounts, settings and protected credentials. **src/main/platform.ts** owns native selection handles through a short-lived helper. **src/renderer** contains the editor and picker.
 

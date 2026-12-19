@@ -1,6 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { accessHelp, customActions, modelKey, type Model, type Settings } from '../src/shared'
+import {
+  instruction,
+  profiles,
+  accessHelp,
+  customActions,
+  modelKey,
+  type Model,
+  type Settings,
+} from '../src/shared'
 import {
   choose,
   claudeOutput,
@@ -31,6 +39,7 @@ test('selection access reflects the running helper, even when an old app grant i
 })
 const settings: Settings = {
   defaultKey: modelKey(model),
+  profile: 'Natural',
   floating: true,
   auto: true,
   live: false,
@@ -303,4 +312,12 @@ test('invisible clipboard markers cannot become a draft or a replacement target'
   const p = new Platform('')
   Object.defineProperty(p, 'command', { value: async () => ({ text: '\u200b\ufeff\n', replace: true }) })
   await assert.rejects(p.capture(), /No text captured/)
+})
+
+test('each profile changes style and keeps the transformation constraints', () => {
+  for (const name of Object.keys(profiles) as (keyof typeof profiles)[]) {
+    const prompt = instruction('Fix English', name)
+    assert.ok(prompt.includes(profiles[name]))
+    assert.match(prompt, /Return only/)
+  }
 })

@@ -1,4 +1,6 @@
 import {
+  profiles,
+  type Profile,
   type Api,
   type Capture,
   type Catalog,
@@ -17,6 +19,8 @@ const action = $<HTMLSelectElement>('action'),
   picker = $<HTMLDialogElement>('picker'),
   settings = $<HTMLDialogElement>('settings')
 document.documentElement.classList.toggle('mac', api.mac)
+const profile = $<HTMLSelectElement>('profile')
+profile.replaceChildren(...Object.keys(profiles).map((name) => new Option(name, name)))
 const modifier = api.mac ? '⌘' : 'Ctrl+'
 $('pickerKey').textContent = modifier + 'K'
 const combined = api.mac ? '⌘⇧↵' : 'Ctrl+Shift+Enter'
@@ -213,6 +217,7 @@ async function run(combine = false, background = false, checkId?: number) {
   const cacheKey = JSON.stringify([
     key,
     action.value,
+    cat.settings.profile,
     customActions(cat.settings.custom)[action.value],
     original.value,
   ])
@@ -559,6 +564,7 @@ function showSettings() {
   clearDefault = false
   report()
   const s = cat.settings
+  profile.value = s.profile
   input('hotkey').value = s.shortcut
   input('custom').value = s.custom
   input('claude').checked = s.claude
@@ -637,9 +643,10 @@ click('save', async () => {
   const s = cat.settings
   if (!input('delay').reportValidity() || !input('delay').value)
     return report('Choose a delay between 300 and 5,000 ms.', true)
-  if (input('custom').value !== s.custom && draft.value) stale = true
+  if ((profile.value !== s.profile || input('custom').value !== s.custom) && draft.value) stale = true
   await api.save({
     ...s,
+    profile: profile.value as Profile,
     shortcut: input('hotkey').value.trim(),
     custom: input('custom').value,
     defaultKey: clearDefault ? '' : s.defaultKey,

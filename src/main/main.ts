@@ -18,7 +18,7 @@ import { FloatingBar, beside, type BarRequest } from './floating'
 import { Store } from './store'
 import { Platform, macPrivacyPane } from './platform'
 import { adapters, choose, Generation, preference, ollamaAdapter } from './providers'
-import { type Capture, type Settings, type Request, customActions, instruction } from '../shared'
+import { type Capture, type Settings, type Request, customActions, instruction, profiles } from '../shared'
 
 const mac = process.platform === 'darwin'
 const file = join(__dirname, 'index.html')
@@ -167,6 +167,8 @@ function check(text: string, max = 60000) {
 }
 async function save(s: Settings) {
   if (
+    !Object.hasOwn(profiles, s.profile) ||
+    typeof s.profile !== 'string' ||
     typeof s.shortcut !== 'string' ||
     s.shortcut.length > 60 ||
     typeof s.auto !== 'boolean' ||
@@ -187,6 +189,7 @@ async function save(s: Settings) {
   const prev = store.settings
   const next = preference(
     {
+      profile: s.profile,
       shortcut: s.shortcut,
       custom: s.custom,
       alias: s.alias,
@@ -238,7 +241,7 @@ async function run(r: Request) {
     })
   return generation.start(adapters[model.provider], c, {
     model,
-    system: instruction(prompts[r.action]),
+    system: instruction(prompts[r.action], store.settings.profile),
     text: r.text,
     chunk: (delta) => {
       if (version === epoch) win.webContents.send('chunk', r.id, delta)
