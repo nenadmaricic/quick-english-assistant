@@ -81,6 +81,11 @@ class Bridge
     }
     static bool Paste(string text)
     {
+        static bool Refuse(string reason)
+        {
+            Console.Error.WriteLine("Paste cancelled: " + reason);
+            return false;
+        }
         var before = GetClipboardSequenceNumber();
         var backup = new DataObject();
         var old = Clipboard.GetDataObject();
@@ -88,24 +93,27 @@ class Bridge
         if (old != null) foreach (var name in old.GetFormats(false))
             {
                 if (name == "Locale" || name == "OEMText") continue;
-                if (name != "Text" && name != "UnicodeText" && name != "HTML Format" && name != "Rich Text") return false;
-                if (old.GetData(name, false) is not string value) return false;
+                // WinForms plain text can advertise System.String alongside UnicodeText.
+                if (name != "Text" && name != "UnicodeText" && name != DataFormats.StringFormat &&
+                    name != "HTML Format" && name != "Rich Text") return Refuse("unsupported clipboard format");
+                if (old.GetData(name, false) is not string value) return Refuse("non-text data");
                 backup.SetData(name, false, value);
                 empty = false;
             }
-        if (old != null && empty && old.GetFormats(false).Length > 0) return false;
-        if (!Same() || before != GetClipboardSequenceNumber()) return false;
+        if (old != null && empty && old.GetFormats(false).Length > 0) return Refuse("cannot preserve clipboard");
+        if (!Same()) return Refuse("target changed");
+        if (before != GetClipboardSequenceNumber()) return Refuse("clipboard changed");
         Clipboard.SetText(text, TextDataFormat.UnicodeText);
         var owned = GetClipboardSequenceNumber();
         try
         {
-            foreach (int key in new[] { 16, 17, 18, 91, 92 }) if (GetAsyncKeyState(key) < 0) return false;
-            if (!Same() || owned != GetClipboardSequenceNumber() || GetForegroundWindow() != hwnd) return false;
+            foreach (int key in new[] { 16, 17, 18, 91, 92 }) if (GetAsyncKeyState(key) < 0) return Refuse("modifier pressed");
+            if (!Same() || owned != GetClipboardSequenceNumber() || GetForegroundWindow() != hwnd) return Refuse("target or clipboard changed");
             Input[] keys = { new(17), new(86), new(86, true), new(17, true) };
             uint sent = SendInput(4, keys, Marshal.SizeOf<Input>());
             if (sent > 0 && sent < 4) SendInput(2, new Input[] { new(86, true), new(17, true) }, Marshal.SizeOf<Input>());
             Thread.Sleep(600);
-            return sent == 4;
+            return sent == 4 || Refuse("keyboard input failed");
         }
         finally
         {

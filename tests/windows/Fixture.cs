@@ -40,11 +40,8 @@ class Fixture
                 var selection = Call(new { op = "capture", guard });
                 Require(selection.GetProperty("text").GetString() == "draft", "toolbar selection");
                 System.Windows.Forms.Clipboard.SetText("backup");
-                var backup = System.Windows.Forms.Clipboard.GetDataObject()!;
-                foreach(var format in backup.GetFormats(false))
-                    Console.WriteLine($"Synthetic clipboard format {format} = {backup.GetData(format,false)?.GetType().Name}");
                 var replace = Call(new { op = "replace", text = "message", instant = true });
-                Console.WriteLine($"Selection replace reply {replace}, synthetic field {Draft()}");
+                if(replace.TryGetProperty("error",out var error)) Console.Error.WriteLine(error.GetString());
                 Require(!replace.TryGetProperty("error",out _) && Draft() == "One message here", "selection replacement");
                 Require(System.Windows.Forms.Clipboard.GetText() == "backup", "clipboard restored");
                 Ui(() => box.Select(2,0));
