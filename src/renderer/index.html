@@ -75,13 +75,18 @@
       <p>Each pause can send the draft to your model and count toward usage.</p>
     </div>
     <div class="card">
-      <label>Global shortcut<input id="hotkey" placeholder="Control+Shift+E"></label>
+      <label>Editor shortcut<input id="hotkey" placeholder="Control+Shift+E"></label>
       <div class="row"><span id="defaultName"></span><div class="space"></div><button class="link" id="unset">Clear default</button></div>
       <label class="row"><input type="checkbox" id="auto"> Translate automatically on open</label>
       <p>The shortcut sends the selection or full draft to your saved model. You decide when to replace it.</p>
     </div>
     <div class="card">
-      <label class="row"><input type="checkbox" id="instant"> Instant replacement in Teams <kbd id="instantKey"></kbd></label>
+      <label class="row"><input type="checkbox" id="instant"> Instant replacement in Teams</label>
+      <div class="row">
+        <span>Shortcut</span><div class="space"></div>
+        <button id="instantKey" aria-label="Change instant replacement shortcut" title="Click and press a new shortcut"></button>
+        <button class="link" id="resetInstant">Reset</button>
+      </div>
       <p>With the editor closed, send the selection or draft to your default model and replace it without review. Press again to cancel during translation. Never sends the message.</p>
     </div>
     <div id="selectionAccess" class="card" hidden>

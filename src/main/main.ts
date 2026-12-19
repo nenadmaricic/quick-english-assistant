@@ -18,6 +18,8 @@ import { pathToFileURL } from 'node:url'
 import { FloatingBar, beside, type BarRequest } from './floating'
 import { download, releases, type Download } from './releases'
 import { install } from './install'
+import { normalizeShortcut } from '../shortcuts'
+import { Shortcuts } from './shortcuts'
 import { Store } from './store'
 import { Platform, macPrivacyPane } from './platform'
 import { adapters, choose, Generation, preference, ollamaAdapter } from './providers'
@@ -170,7 +172,12 @@ async function open(mode: 'manual' | 'capture' | 'settings' = 'manual', ready = 
   }
   busy = false
 }
-const instantKey = mac ? 'Command+Option+Shift+E' : 'Control+Alt+Shift+E'
+const shortcuts = new Shortcuts(
+  mac,
+  test ? { register: () => true, unregister: () => {} } : globalShortcut,
+  () => void open('capture'),
+  () => void instantReplace()
+)
 let instantPhase: 'idle' | 'capturing' | 'translating' | 'pasting' | 'cancelled' = 'idle'
 async function instantReplace() {
   if (instantPhase === 'capturing' || instantPhase === 'translating') {
@@ -215,18 +222,6 @@ async function instantReplace() {
     }
   }
 }
-function bind(shortcut: string, instant = false) {
-  if (
-    !/^(?:(?:Command|Control|Option|Alt|Shift)\+)+[A-Z0-9]$/i.test(shortcut) ||
-    !/(Command|Control|Option|Alt)\+/i.test(shortcut)
-  )
-    throw Error('Use modifiers plus one letter or digit.')
-  if (
-    !test &&
-    !globalShortcut.register(shortcut, () => (instant ? void instantReplace() : void open('capture')))
-  )
-    throw Error('Shortcut taken. Choose a different combination.')
-}
 function check(text: string, max = 60000) {
   if (typeof text !== 'string' || !text.trim() || text.length > max)
     throw Error('Enter between 1 and ' + max + ' characters.')
@@ -260,7 +255,8 @@ async function save(s: Settings) {
     {
       dictionary: s.dictionary,
       profile: s.profile,
-      shortcut: s.shortcut,
+      shortcut: normalizeShortcut(s.shortcut, mac),
+      instantShortcut: normalizeShortcut(s.instantShortcut, mac),
       custom: s.custom,
       alias: s.alias,
       detect: s.detect,
@@ -276,26 +272,7 @@ async function save(s: Settings) {
     prev,
     (await store.catalog()).models
   )
-  const change = prev.shortcut !== next.shortcut
-  if (change) bind(next.shortcut)
-  if (next.instant && next.shortcut.toLowerCase() === instantKey.toLowerCase()) {
-    if (change && !test) globalShortcut.unregister(next.shortcut)
-    throw Error('Choose a different editor shortcut.')
-  }
-  let registered = false
-  try {
-    if (next.instant && !prev.instant) {
-      bind(instantKey, true)
-      registered = true
-    }
-    store.save(next)
-  } catch (e) {
-    if (registered && !test) globalShortcut.unregister(instantKey)
-    if (change && !test) globalShortcut.unregister(next.shortcut)
-    throw e
-  }
-  if (change && !test) globalShortcut.unregister(prev.shortcut)
-  if (prev.instant && !next.instant && !test) globalShortcut.unregister(instantKey)
+  shortcuts.apply(next, () => store.save(next))
   if (prev.floating !== next.floating) updateTray()
 }
 async function run(r: Request, instant = false) {
@@ -519,13 +496,13 @@ async function start() {
     win.on('hide', () => floating?.wake())
   }
   try {
-    bind(store.settings.shortcut)
+    shortcuts.apply({ ...store.settings, instant: false })
   } catch {
     dialog.showErrorBox('Shortcut unavailable', 'Open Settings to choose a different global shortcut.')
   }
   if (store.settings.instant)
     try {
-      bind(instantKey, true)
+      shortcuts.apply(store.settings)
     } catch {
       store.save({ ...store.settings, instant: false })
       dialog.showErrorBox('Instant replacement disabled', 'Shortcut unavailable. Check Settings.')

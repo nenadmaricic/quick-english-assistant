@@ -54,6 +54,7 @@ const settings: Settings = {
   custom: '',
   recent: [],
   shortcut: 'Control+Shift+E',
+  instantShortcut: 'Control+Alt+Shift+E',
 }
 test('identity includes the provider, model and account, never falls back', () => {
   for (const delta of [{ account: 'other' }, { provider: 'chatgpt' as const }, { id: 'updated' }]) {

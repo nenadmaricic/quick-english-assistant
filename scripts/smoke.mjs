@@ -74,10 +74,10 @@ try {
     await p.press('#filter', 'Enter')
     assert.equal(await p.innerText('#modelName'), name)
   }
-  await p.fill('#original','Could you review this?')
-  assert.equal(await p.inputValue('#action'),'Fix English')
+  await p.fill('#original', 'Could you review this?')
+  assert.equal(await p.inputValue('#action'), 'Fix English')
   await p.fill('#original', 'Možeš li da proveriš MR do petka?')
-  assert.equal(await p.inputValue('#action'),'Translate to English')
+  assert.equal(await p.inputValue('#action'), 'Translate to English')
   await p.click('#model')
   assert.equal(await p.locator('#choices').getByText('remote:cloud').count(), 0)
   await p.press('#filter', 'Escape')
@@ -393,12 +393,33 @@ try {
   assert.equal(await editor.isChecked('#floating'), true)
   await editor.uncheck('#floating')
   await editor.check('#instant')
+  const macKeys = process.platform === 'darwin'
+  const standard = macKeys ? '⌘⌥T' : 'Ctrl+Alt+Shift+E'
+  assert.equal(await editor.innerText('#instantKey'), standard)
+  await editor.click('#instantKey')
+  await editor.press('#instantKey', 'Escape')
+  assert.equal(await editor.innerText('#instantKey'), standard)
+  await editor.click('#instantKey')
+  await editor.press('#instantKey', 'Control+Alt+J')
+  assert.equal(await editor.innerText('#instantKey'), macKeys ? '⌃⌥J' : 'Ctrl+Alt+J')
+  await editor.click('#resetInstant')
+  assert.equal(await editor.innerText('#instantKey'), standard)
+  await editor.click('#instantKey')
+  await editor.press('#instantKey', 'Control+Alt+J')
+  await editor.screenshot({ path: 'out/instant-settings.png' })
   await editor.selectOption('#profile', 'Technical')
   await editor.locator('details').filter({ hasText: 'Personal dictionary' }).locator('summary').click()
   await editor.fill('#dictionary', 'First = Start\ninternal = private')
   await editor.click('#save')
   await editor.waitForSelector('#settings', { state: 'hidden' })
   assert.equal(JSON.parse(readFileSync(join(dir, 'preferences.json'), 'utf8')).settings.floating, false)
+  const savedSettings = JSON.parse(readFileSync(join(dir, 'preferences.json'), 'utf8')).settings
+  assert.equal(savedSettings.instantShortcut, macKeys ? 'Control+Option+J' : 'Control+Alt+J')
+  await editor.click('#preferences')
+  assert.equal(await editor.innerText('#instantKey'), macKeys ? '⌃⌥J' : 'Ctrl+Alt+J')
+  await editor.click('#resetInstant')
+  await editor.click('#save')
+  await editor.waitForSelector('#settings', { state: 'hidden' })
   // Exercise the shortcut IPC and the real capture/open sequence with a
   // delayed stand-in for the native field, including the position change.
   if (process.platform === 'darwin') {

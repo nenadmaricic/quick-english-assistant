@@ -14,7 +14,7 @@ A menu bar and system tray translator for macOS and Windows. Translate Serbian b
 | Action | macOS | Windows |
 | --- | --- | --- |
 | Capture selection or supported draft | ⌘⌥E | Ctrl+Shift+E |
-| Instant replacement in Teams (opt in) | ⌘⌥⇧E | Ctrl+Alt+Shift+E |
+| Instant replacement in Teams (opt in) | ⌘⌥T | Ctrl+Alt+Shift+E |
 | Search models | ⌘K | Ctrl+K |
 | Run or stop | ⌘Return | Ctrl+Enter |
 | Translate and replace, or replace with the current result | ⌘⇧Return | Ctrl+Shift+Enter |
@@ -61,7 +61,7 @@ The editor opens with the cursor at the end of **Original** so you can keep typi
 
 **Speed** — The helper starts before capture. The built-in Claude Opus and Sonnet aliases use low effort and show text as it arrives. Use a recent Claude Code CLI with streaming and effort support. For short messages, you can try Haiku via the model picker. A completed or edited result can be replaced without another model request. Press the combined shortcut during generation to replace once the current request succeeds. Editing Original or moving focus to another app cancels that pending replacement.
 
-To change the global shortcut, enter modifiers and a letter or digit in Settings, such as Command+Shift+J or Control+Alt+J. If a model disappears, refresh the picker and choose another. There is no automatic provider fallback.
+To change the Teams shortcut, open **Settings → Instant replacement in Teams**, click the shortcut button and press a combination. Choose **Save settings** to apply it, or **Reset** to restore the platform default before saving. To change the editor shortcut, enter modifiers and a letter or digit in Settings, such as Command+Shift+J or Control+Alt+J. If a model disappears, refresh the picker and choose another. There is no automatic provider fallback.
 
 ### macOS shows an enabled switch but selection is blocked
 

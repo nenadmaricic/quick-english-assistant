@@ -80,6 +80,7 @@ export type Settings = {
   dictionary: string
   profile: Profile
   shortcut: string
+  instantShortcut: string
   custom: string
   defaultKey: string
   floating: boolean

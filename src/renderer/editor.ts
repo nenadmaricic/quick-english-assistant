@@ -1,3 +1,4 @@
+import { defaultInstantShortcut, normalizeShortcut, shortcutLabel } from '../shortcuts'
 import {
   defaultAction,
   profiles,
@@ -176,12 +177,7 @@ function syncCatalog(value: Catalog) {
   )
   if ([...action.options].some((o) => o.value === old)) action.value = old
   detectAction()
-  $('shortcut').textContent = api.mac
-    ? cat.settings.shortcut
-        .replace(/Command\+/gi, '⌘')
-        .replace(/Option\+/gi, '⌥')
-        .replace(/Shift\+/gi, '⇧')
-    : cat.settings.shortcut.replace('Control', 'Ctrl')
+  $('shortcut').textContent = shortcutLabel(cat.settings.shortcut, api.mac)
   update()
 }
 async function refresh(force = false) {
@@ -574,6 +570,61 @@ click('enableUpdates', () => updateStatus('enable'))
 click('disableUpdates', () => updateStatus('disable'))
 click('checkUpdates', () => updateStatus('check'))
 click('releases', () => updateStatus('releases'))
+const instantButton = $('instantKey')
+let instantShortcut = defaultInstantShortcut(api.mac)
+let recording = false
+function showInstantKey(value = instantShortcut) {
+  recording = false
+  instantShortcut = value
+  instantButton.textContent = shortcutLabel(value, api.mac)
+  $('resetInstant').disabled = value === defaultInstantShortcut(api.mac)
+}
+instantButton.onclick = () => {
+  if (recording) return showInstantKey()
+  instantButton.focus()
+  recording = true
+  instantButton.textContent = 'Press shortcut…'
+  report('Press modifiers and a letter or digit. Esc cancels.')
+}
+instantButton.onblur = () => {
+  if (recording) {
+    showInstantKey()
+    report()
+  }
+}
+instantButton.onkeydown = (event) => {
+  if (!recording || event.key === 'Tab') return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.key === 'Escape') {
+    showInstantKey()
+    report()
+    return
+  }
+  if (event.repeat || ['Shift', 'Alt', 'Control', 'Meta'].includes(event.key)) return
+  // Option on macOS may produce a symbol instead of the underlying letter.
+  const key = event.code.match(/^(?:Key([A-Z])|Digit([0-9]))$/)
+  const parts = [
+    event.metaKey && 'Command',
+    event.ctrlKey && 'Control',
+    event.altKey && 'Alt',
+    event.shiftKey && 'Shift',
+    key?.[1] || key?.[2],
+  ].filter(Boolean)
+  try {
+    const next = normalizeShortcut(parts.join('+'), api.mac)
+    if (next === normalizeShortcut(input('hotkey').value, api.mac))
+      throw Error('Choose a different shortcut from the editor.')
+    showInstantKey(next)
+    report('Save settings to apply the shortcut.')
+  } catch (error) {
+    failure(error)
+  }
+}
+click('resetInstant', () => {
+  showInstantKey(defaultInstantShortcut(api.mac))
+  report('Save settings to apply the shortcut.')
+})
 function showSettings() {
   if (!cat) return
   stop()
@@ -599,7 +650,7 @@ function showSettings() {
   input('custom').value = s.custom
   input('claude').checked = s.claude
   input('alias').value = s.alias
-  $('instantKey').textContent = api.mac ? '⌘⌥⇧E' : 'Ctrl+Alt+Shift+E'
+  showInstantKey(s.instantShortcut)
   input('detect').checked = s.detect
   input('instant').checked = s.instant
   input('auto').checked = s.auto
@@ -696,6 +747,7 @@ click('save', async () => {
     custom: input('custom').value,
     defaultKey: clearDefault ? '' : s.defaultKey,
     detect: input('detect').checked,
+    instantShortcut,
     instant: input('instant').checked,
     auto: input('auto').checked,
     floating: input('floating').checked,

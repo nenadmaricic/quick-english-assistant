@@ -1,3 +1,4 @@
+import { defaultInstantShortcut } from '../shortcuts'
 import { app, safeStorage, shell } from 'electron'
 import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
@@ -31,6 +32,7 @@ export class Store {
     defaultKey: '',
     floating: true,
     detect: true,
+    instantShortcut: defaultInstantShortcut(process.platform === 'darwin'),
     instant: false,
     auto: false,
     recent: [],
