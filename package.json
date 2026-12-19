@@ -2,7 +2,7 @@
   "name": "quick-english-assistant",
   "productName": "Quick English Assistant",
   "description": "Translate and edit selected messages on Windows and macOS",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "main": "out/main.cjs",
   "scripts": {
