@@ -36,6 +36,8 @@ async function main() {
     throw Error('Unexpected remote.')
   const privateKey = readFileSync(join(homedir(), '.config', 'quick-english-release', 'update.pem'))
   const token = credentials()
+  // Only the release API client needs this credential. Keep it out of the build and tests.
+  delete process.env.GH_TOKEN
   async function request(path: string, method = 'GET', data?: object, upload?: string) {
     const response = await fetch((upload ? 'https://uploads.github.com/repos/' + repo : api) + path, {
       method,
@@ -66,12 +68,28 @@ async function main() {
     mkdirSync(dir, { recursive: true })
     for (const command of ['test', 'test:mac', 'smoke']) run('npm', 'run', command)
     const buildDir = join(dir, 'build')
-    run('electron-builder', '--mac', 'dir', '--arm64', '--config.directories.output=' + buildDir)
+    run(
+      'electron-builder',
+      '--publish',
+      'never',
+      '--mac',
+      'dir',
+      '--arm64',
+      '--config.directories.output=' + buildDir
+    )
     const app = join(buildDir, 'mac-arm64', 'Quick English Assistant.app')
     run('node', 'scripts/sign-mac.mjs', app)
     run('ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', app, join(dir, files[0]))
     run('node', 'scripts/build.mjs', 'win32')
-    run('electron-builder', '--win', 'nsis', '--x64', '--config.directories.output=' + buildDir)
+    run(
+      'electron-builder',
+      '--publish',
+      'never',
+      '--win',
+      'nsis',
+      '--x64',
+      '--config.directories.output=' + buildDir
+    )
     copyFileSync(join(buildDir, 'Quick English Assistant Setup ' + version() + '.exe'), join(dir, files[1]))
     const bytes = Buffer.from(
       (await Promise.all(files.map(async (f) => (await digest(join(dir, f))) + '  ' + f + '\n'))).join('')
