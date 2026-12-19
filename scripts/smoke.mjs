@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { once } from 'node:events'
 const dir = mkdtempSync(join(tmpdir(), 'quick-english-test-'))
 const requests = []
+let releaseSlow
 async function checkCaret(page) {
   assert.ok(
     await page
@@ -41,7 +42,7 @@ const server = createServer(async (req, res) => {
     })
   if (job.model === 'slow') {
     res.write(JSON.stringify({ done: false, message: { content: 'Partial text' } }) + '\n')
-    setTimeout(respond, 1800)
+    releaseSlow = respond
   } else respond()
 })
 server.listen(0, '127.0.0.1')
@@ -106,7 +107,8 @@ try {
   await p.screenshot({ path: 'out/progress-preview.png' })
   await pick('small')
   assert.equal(await p.isVisible('#progress'), false)
-  await p.waitForTimeout(1050)
+  releaseSlow()
+  await p.waitForTimeout(150)
   assert.equal(await p.inputValue('#draft'), 'My edited result')
   assert.equal(await p.isDisabled('#replace'), true)
   // Exercise the shortcut with an existing draft using a synthetic capture.
@@ -253,7 +255,8 @@ try {
   await second.press('#original', combo)
   await second.waitForFunction(() => document.querySelector('#draft').readOnly)
   await second.fill('#original', '')
-  await second.waitForTimeout(1950)
+  releaseSlow()
+  await second.waitForTimeout(150)
   assert.equal(await second.isVisible('#progress'), false)
   assert.equal(await second.inputValue('#draft'), '')
   assert.equal(await second.isDisabled('#replace'), true)
