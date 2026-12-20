@@ -91,15 +91,18 @@ npm start
 ~~~
 
 - **npm run typecheck** checks application and test TypeScript.
+- On an unlocked Windows desktop, run `dotnet run --project tests/windows/Fixture.csproj -c Release -- --interactive` to exercise focus changes, stale selections and clipboard restoration in two disposable WPF windows. Use an empty or plain-text clipboard.
 - **npm run test:mac** checks native Copy fallback and restoration using a private macOS pasteboard.
 - **npm run smoke** opens Electron using a temporary profile and loopback model simulator. It checks draft recovery, cancellation, defaults, custom prompts and restart. It does not contact real providers.
 - **npm run pack:mac** builds and signs an Apple Silicon app on macOS.
 - **npm run pack:win** builds the Windows x64 helper and NSIS installer. The build can also run on Apple Silicon with the .NET 10 SDK.
 - **src/main/providers.ts** defines the common adapter contract. Providers list models and generate text. **src/main/store.ts** binds models to accounts, settings and protected credentials. **src/main/platform.ts** owns native selection handles through a short-lived helper. **src/renderer** contains the editor and picker.
 
-### Verification for the first build
+If Windows packaging reports `unterminated string parsing line` from `makensis.cmd`, use the native compiler from the same pinned NSIS bundle. In the electron-builder cache under `nsis@1.2.1`, copy the extracted bundle’s `windows` directory to a local tools directory. Copy the bundle’s `elevate.exe` alongside `Bin` in that copy. Set `ELECTRON_BUILDER_NSIS_DIR` to the copied directory and rerun `npm run pack:win`.
 
-The packaged Mac app launched, registered the default shortcut and discovered the installed Claude CLI. Automated tests use synthetic content. Live account approval, provider output quality and real-world selection replacement need validation. The Windows installer was built on macOS and has not been run on Windows.
+### Build verification
+
+The packaged Mac app launched, registered the default shortcut and discovered the installed Claude CLI. On Windows x64, the installer was built locally and the unpacked app launched. Windows CI checks editor-to-source focus transitions for selected text and whole drafts. Live account approval and provider output quality still need validation. End-to-end Replace in desktop Teams and Notepad is tracked in [issue #13](https://github.com/nenadmaricic/quick-english-assistant/issues/13).
 
 Before wider use, test TextEdit or Notepad, Teams, Outlook, Slack and Chrome on each available OS. Use unsent drafts. Check duplicate phrases in different fields, changed selection, permissions denied, clipboard changes, protected fields and Windows elevated targets. Verify that no message is sent. Test Latin and Cyrillic, mixed code, dates, links and negation. Record any applications requiring manual copy and paste.
 
