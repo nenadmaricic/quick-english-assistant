@@ -88,35 +88,42 @@ class Bridge
             !((ValuePattern)value).Current.IsReadOnly) return draft;
         return null;
     }
+    static bool SameBoundary(TextPatternRange selected, TextPatternRange document, TextPatternRangeEndpoint endpoint)
+    {
+        int order = selected.CompareEndpoints(endpoint, document, endpoint);
+        if (order == 0) return true;
+        // WebView2 can map the same visible caret to either side of an empty
+        // accessibility boundary. Reject differences containing text or objects.
+        var gap = selected.Clone();
+        gap.MoveEndpointByRange(TextPatternRangeEndpoint.Start, order < 0 ? selected : document, endpoint);
+        gap.MoveEndpointByRange(TextPatternRangeEndpoint.End, order < 0 ? document : selected, endpoint);
+        return gap.GetText(1).Length == 0 && gap.GetChildren().Length == 0;
+    }
     static bool SelectWholeDraft()
     {
         var document = EditableDraft();
         if (document == null || document.GetText(20001) != original) return false;
         document.Select();
-        // WebView2 may still report the old caret just after Select returns.
-        TextPatternRange? selected = null;
-        for (int attempt = 0; attempt < 20; attempt++)
+        // Selection and document ranges are live. A nonempty intermediate
+        // selection does not mean the editor has finished applying Select().
+        var timer = Stopwatch.StartNew();
+        do
         {
             var focus = AutomationElement.FocusedElement;
             if (GetForegroundWindow() != hwnd || focus == null || !Automation.Compare(element, focus) ||
-                !TrySelection(focus, out selected)) return false;
-            if (!Empty(selected)) break;
+                !TrySelection(focus, out var selected)) return false;
+            document = EditableDraft();
+            if (document == null || document.GetText(20001) != original) return false;
+            if (selected != null && selected.GetText(20001) == original &&
+                SameBoundary(selected, document, TextPatternRangeEndpoint.Start) &&
+                SameBoundary(selected, document, TextPatternRangeEndpoint.End))
+            {
+                range = selected;
+                return true;
+            }
             Thread.Sleep(15);
-        }
-        if (selected == null || selected.GetText(20001) != original) return false;
-        if (!selected.Compare(document))
-        {
-            // Teams can select one empty boundary beyond DocumentRange.End.
-            // Accept only the complete document with a textless, childless tail.
-            const TextPatternRangeEndpoint Start = TextPatternRangeEndpoint.Start, End = TextPatternRangeEndpoint.End;
-            if (selected.CompareEndpoints(Start, document, Start) != 0 ||
-                selected.CompareEndpoints(End, document, End) <= 0) return false;
-            var tail = selected.Clone();
-            tail.MoveEndpointByRange(Start, document, End);
-            if (tail.GetText(1).Length != 0 || tail.GetChildren().Length != 0) return false;
-        }
-        range = selected;
-        return true;
+        } while (timer.ElapsedMilliseconds < 750);
+        return false;
     }
     static bool Paste(string text)
     {
@@ -285,7 +292,7 @@ class Bridge
             (GetAsyncKeyState(16) < 0 || GetAsyncKeyState(17) < 0); attempt++)
             Thread.Sleep(20);
         if (!Same()) return Error("Selection changed. Use Copy or select again.");
-        if (whole && !SelectWholeDraft()) return Error("Draft changed. Use Copy.");
+        if (whole && !SelectWholeDraft()) return Error("Couldn't verify the whole draft selection. Use Copy.");
         string? text = request.GetProperty("text").GetString();
         if (string.IsNullOrEmpty(text) || !Paste(text)) return Error("Paste unavailable. Check the source and use Copy.");
         Clear();

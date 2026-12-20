@@ -110,6 +110,33 @@ class Fixture
                 var restored = Call(new { op = "replace", text = "Translation" }, ReturnAfterDeniedRequest);
                 Require(!restored.TryGetProperty("error", out _), "wait for foreground after denied request");
                 Require(Draft()=="Translation","whole draft replacement");
+                foreach (bool finishSelection in new[] { true, false })
+                {
+                    Ui(() => {
+                        box.Text = "Two lines\r\nin the draft";
+                        box.Select(2, 0);
+                        RoutedEventHandler? onSelect = null;
+                        onSelect = (_, _) => {
+                            if (box.SelectionLength != box.Text.Length) return;
+                            box.SelectionChanged -= onSelect;
+                            box.Select(0, 3);
+                            if (!finishSelection) return;
+                            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+                            timer.Tick += (_, _) => { timer.Stop(); box.SelectAll(); };
+                            timer.Start();
+                        };
+                        box.SelectionChanged += onSelect;
+                    });
+                    var captured = Call(new { op = "capture" });
+                    Require(captured.GetProperty("whole").GetBoolean(), "captured multiline field at caret");
+                    var response = Call(new { op = "replace", text = "Checked" });
+                    if (finishSelection)
+                        Require(!response.TryGetProperty("error", out _) && Draft() == "Checked",
+                            "wait for partial selection to cover the whole draft");
+                    else
+                        Require(response.TryGetProperty("error", out _) && Draft() == "Two lines\r\nin the draft",
+                            "refuse persistent partial selection");
+                }
                 Ui(() => { box.Text = "One draft here"; box.Select(4, 5); });
                 Call(new { op = "capture" });
                 OpenDialog();
