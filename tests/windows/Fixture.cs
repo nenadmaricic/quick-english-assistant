@@ -20,6 +20,7 @@ class Fixture
             BitConverter.ToInt32(bytes.ToArray()) == 0);
     }
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
     static JsonElement Call(object request, Func<IntPtr, bool>? activate = null)
     {
         var reply = Bridge.Execute(JsonSerializer.SerializeToElement(request),
@@ -166,6 +167,25 @@ class Fixture
                         ? !response.TryGetProperty("error", out _) && Draft() == "Checked"
                         : response.TryGetProperty("error", out _) && Draft() == "Unsent Teams draft"),
                         allowSelectAll ? "Teams recovers when UIA leaves a caret" : "refuse when Teams ignores Select All");
+                }
+                if (ci)
+                {
+                    var image = new System.Windows.Forms.DataObject();
+                    image.SetData("PNG", false, new System.IO.MemoryStream(new byte[] { 1, 2, 3 }));
+                    System.Windows.Forms.Clipboard.SetDataObject(image, true);
+                    uint unchangedClipboard = GetClipboardSequenceNumber();
+                    Ui(() => box.Select(1, 0));
+                    Call(new { op = "capture" });
+                    const string translated = "Provera čćž – 🙂";
+                    Require(!Call(new { op = "replace", text = translated }).TryGetProperty("error", out _) &&
+                        Draft() == translated && unchangedClipboard == GetClipboardSequenceNumber(),
+                        "Teams whole line replaced with Unicode while image clipboard stays untouched");
+                    Ui(() => box.Select(1, 0));
+                    Call(new { op = "capture" });
+                    Require(Call(new { op = "replace", text = "Two\nlines" }).TryGetProperty("error", out _) &&
+                        Draft() == translated && unchangedClipboard == GetClipboardSequenceNumber(),
+                        "literal input never sends a line break");
+                    System.Windows.Forms.Clipboard.SetText("backup");
                 }
                 Ui(() => { box.Text = "One draft here"; box.Select(4, 5); });
                 Call(new { op = "capture" });

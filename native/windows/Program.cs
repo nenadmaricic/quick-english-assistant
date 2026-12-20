@@ -37,6 +37,7 @@ class Bridge
     {
         [FieldOffset(0)] public uint type;
         [FieldOffset(8)] public ushort key;
+        [FieldOffset(10)] public ushort scan;
         [FieldOffset(12)] public uint flags;
         public Input(ushort code, bool up = false) { type = 1; key = code; flags = up ? 2u : 0u; }
     }
@@ -157,6 +158,30 @@ class Bridge
         } while (timer.ElapsedMilliseconds < 300);
         return false;
     }
+    static bool EnterWholeLine(string text)
+    {
+        // VK_PACKET supplies literal UTF-16. Only use it for a single line:
+        // control characters and line breaks must never become Teams shortcuts.
+        if (!teamsComposer || !whole || text.Length > 20000 ||
+            Array.Exists(text.ToCharArray(), c => char.IsControl(c) || c is '\u2028' or '\u2029')) return false;
+        var keys = new Input[text.Length * 2];
+        for (int i = 0; i < text.Length; i++)
+        {
+            keys[2 * i] = new Input { type = 1, scan = text[i], flags = 4 };
+            keys[2 * i + 1] = new Input { type = 1, scan = text[i], flags = 6 };
+        }
+        if (!Same() || !ModifiersReleased() || GetForegroundWindow() != hwnd) return false;
+        uint sent = SendInput((uint)keys.Length, keys, Marshal.SizeOf<Input>());
+        if (sent == 0) return false;
+        var timer = Stopwatch.StartNew();
+        do
+        {
+            if (GetForegroundWindow() != hwnd || !Automation.Compare(element, AutomationElement.FocusedElement)) break;
+            if (EditableDraft()?.GetText(20001) == text) return true;
+            Thread.Sleep(20);
+        } while (timer.ElapsedMilliseconds < 800);
+        return false;
+    }
     static bool Paste(string text)
     {
         static bool Refuse(string reason)
@@ -170,7 +195,14 @@ class Bridge
         replacement.SetText(text, TextDataFormat.UnicodeText);
         var old = Clipboard.GetDataObject();
         bool empty = true;
-        if (old != null) foreach (var name in old.GetFormats(false))
+        var formats = old?.GetFormats(false) ?? Array.Empty<string>();
+        // An image or file clipboard must survive Replace without rendering or
+        // serializing it. Teams accepts literal input for a verified whole line.
+        if (Array.Exists(formats, name => name != "Locale" && name != "OEMText" &&
+            name != "CanIncludeInClipboardHistory" && name != "CanUploadToCloudClipboard" &&
+            name != "Text" && name != "UnicodeText" && name != DataFormats.StringFormat &&
+            name != "HTML Format" && name != "Rich Text")) return EnterWholeLine(text);
+        if (old != null) foreach (var name in formats)
             {
                 if (name == "Locale" || name == "OEMText") continue;
                 // Windows and clipboard managers can attach these DWORD policies
@@ -186,8 +218,6 @@ class Bridge
                     continue;
                 }
                 // WinForms plain text can advertise System.String alongside UnicodeText.
-                if (name != "Text" && name != "UnicodeText" && name != DataFormats.StringFormat &&
-                    name != "HTML Format" && name != "Rich Text") return Refuse("unsupported clipboard format");
                 if (old.GetData(name, false) is not string value) return Refuse("non-text data");
                 backup.SetData(name, false, value);
                 empty = false;
