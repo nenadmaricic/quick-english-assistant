@@ -44,9 +44,10 @@ class Bridge
     static AutomationElement? element;
     static TextPatternRange? range;
     static bool whole;
+    static bool teamsComposer;
     static string original = "";
     static object Error(string reason) => new { error = reason };
-    static void Clear() { whole = false; hwnd = IntPtr.Zero; element = null; range = null; original = ""; }
+    static void Clear() { whole = teamsComposer = false; hwnd = IntPtr.Zero; element = null; range = null; original = ""; }
     // An editor can return either no ranges or a single caret for no selection.
     // Multiple ranges are a real selection and must never expand to the document.
     static bool TrySelection(AutomationElement? field, out TextPatternRange? selected)
@@ -99,11 +100,20 @@ class Bridge
         gap.MoveEndpointByRange(TextPatternRangeEndpoint.End, order < 0 ? document : selected, endpoint);
         return gap.GetText(1).Length == 0 && gap.GetChildren().Length == 0;
     }
-    static bool SelectWholeDraft()
+    static bool ModifiersReleased() =>
+        GetAsyncKeyState(16) >= 0 && GetAsyncKeyState(17) >= 0 && GetAsyncKeyState(18) >= 0 &&
+        GetAsyncKeyState(91) >= 0 && GetAsyncKeyState(92) >= 0;
+
+    static bool ControlKey(ushort key)
     {
-        var document = EditableDraft();
-        if (document == null || document.GetText(20001) != original) return false;
-        document.Select();
+        if (!ModifiersReleased() || GetForegroundWindow() != hwnd) return false;
+        Input[] keys = { new(17), new(key), new(key, true), new(17, true) };
+        uint sent = SendInput(4, keys, Marshal.SizeOf<Input>());
+        if (sent > 0 && sent < 4) SendInput(2, new Input[] { new(key, true), new(17, true) }, Marshal.SizeOf<Input>());
+        return sent == 4;
+    }
+    static bool WaitForWholeSelection()
+    {
         // Selection and document ranges are live. A nonempty intermediate
         // selection does not mean the editor has finished applying Select().
         var timer = Stopwatch.StartNew();
@@ -112,7 +122,7 @@ class Bridge
             var focus = AutomationElement.FocusedElement;
             if (GetForegroundWindow() != hwnd || focus == null || !Automation.Compare(element, focus) ||
                 !TrySelection(focus, out var selected)) return false;
-            document = EditableDraft();
+            var document = EditableDraft();
             if (document == null || document.GetText(20001) != original) return false;
             if (selected != null && selected.GetText(20001) == original &&
                 SameBoundary(selected, document, TextPatternRangeEndpoint.Start) &&
@@ -123,6 +133,28 @@ class Bridge
             }
             Thread.Sleep(15);
         } while (timer.ElapsedMilliseconds < 750);
+        return false;
+    }
+    static bool SelectWholeDraft()
+    {
+        var document = EditableDraft();
+        if (document == null || document.GetText(20001) != original) return false;
+        document.Select();
+        if (WaitForWholeSelection()) return true;
+        // Teams can retain a caret even after UIA Select returns. Re-enter the
+        // unchanged composer through its own editing commands. A user selection
+        // or a different target invalidates the captured caret.
+        if (!teamsComposer || !Same() || !ControlKey(0x23)) return false; // Ctrl+End
+        var timer = Stopwatch.StartNew();
+        do
+        {
+            if (!Same()) return false;
+            var currentDocument = EditableDraft();
+            if (currentDocument != null && TrySelection(element, out var caret) && caret != null &&
+                Empty(caret) && SameBoundary(caret, currentDocument, TextPatternRangeEndpoint.End))
+                return Same() && ControlKey(0x41) && WaitForWholeSelection(); // Ctrl+A
+            Thread.Sleep(15);
+        } while (timer.ElapsedMilliseconds < 300);
         return false;
     }
     static bool Paste(string text)
@@ -273,6 +305,8 @@ class Bridge
                 return Error("Focus or selection changed. Choose the action again.");
             if (instant && EditableDraft() == null) return Error("Focus an editable Teams draft.");
             whole = Empty(range);
+            teamsComposer = ToolbarAllowed(process.ProcessName) && element?.Current.ControlType == ControlType.Edit &&
+                element.Current.AutomationId.StartsWith("new-message-", StringComparison.Ordinal);
             original = (whole ? EditableDraft() : range)?.GetText(20001) ?? "";
             if (original.Length == 0) return Error("Select text or open an editable draft.");
             return new { text = original, source = process.ProcessName, whole, replace = Same() };

@@ -137,6 +137,36 @@ class Fixture
                         Require(response.TryGetProperty("error", out _) && Draft() == "Two lines\r\nin the draft",
                             "refuse persistent partial selection");
                 }
+                foreach (bool allowSelectAll in new[] { true, false })
+                {
+                    bool keyboardSelectAll = false;
+                    System.Windows.Input.KeyEventHandler onKey = (_, e) => {
+                        if (e.Key != System.Windows.Input.Key.A ||
+                            System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.Control) return;
+                        keyboardSelectAll = true;
+                        e.Handled = !allowSelectAll;
+                    };
+                    Ui(() => {
+                        System.Windows.Automation.AutomationProperties.SetAutomationId(box, "new-message-fixture");
+                        box.Text = "Unsent Teams draft";
+                        box.Select(2, 0);
+                        RoutedEventHandler? keepCaret = null;
+                        keepCaret = (_, _) => {
+                            if (box.SelectionLength != box.Text.Length) return;
+                            box.SelectionChanged -= keepCaret;
+                            box.Select(2, 0);
+                        };
+                        box.SelectionChanged += keepCaret;
+                        box.PreviewKeyDown += onKey;
+                    });
+                    Call(new { op = "capture" });
+                    var response = Call(new { op = "replace", text = "Checked" });
+                    Ui(() => box.PreviewKeyDown -= onKey);
+                    Require(keyboardSelectAll && (allowSelectAll
+                        ? !response.TryGetProperty("error", out _) && Draft() == "Checked"
+                        : response.TryGetProperty("error", out _) && Draft() == "Unsent Teams draft"),
+                        allowSelectAll ? "Teams recovers when UIA leaves a caret" : "refuse when Teams ignores Select All");
+                }
                 Ui(() => { box.Text = "One draft here"; box.Select(4, 5); });
                 Call(new { op = "capture" });
                 OpenDialog();
