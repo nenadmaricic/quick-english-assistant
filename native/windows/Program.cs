@@ -181,7 +181,7 @@ class Bridge
         return new { anchor = new { id = anchorId, x = rect.X, y = rect.Y,
             width = rect.Width, height = rect.Height, corner } };
     }
-    internal static object Execute(JsonElement request, Func<Process, bool> allowed)
+    internal static object Execute(JsonElement request, Func<Process, bool> allowed, Func<IntPtr, bool>? activate = null)
     {
         string? op = request.GetProperty("op").GetString();
         bool instant = request.TryGetProperty("instant", out var mode) && mode.GetBoolean();
@@ -220,9 +220,19 @@ class Bridge
             if (original.Length == 0) return Error("Select text or open an editable draft.");
             return new { text = original, source = process.ProcessName, whole, replace = Same() };
         }
-        if (op != "replace" || hwnd == IntPtr.Zero || (instant ? GetForegroundWindow() != hwnd : !SetForegroundWindow(hwnd))) return Error("Cannot restore focus. Use Copy.");
-        for (int attempt = 0; attempt < 50 &&
-            (GetForegroundWindow() != hwnd || GetAsyncKeyState(16) < 0 || GetAsyncKeyState(17) < 0); attempt++)
+        if (op != "replace" || hwnd == IntPtr.Zero) return Error("Cannot restore focus. Use Copy.");
+        if (GetForegroundWindow() != hwnd)
+        {
+            if (instant) return Error("Cannot restore focus. Use Copy.");
+            // Hiding Electron can return focus asynchronously even if Windows
+            // denies this helper's activation request. Observe the actual HWND.
+            (activate ?? SetForegroundWindow)(hwnd);
+            for (int attempt = 0; attempt < 50 && GetForegroundWindow() != hwnd; attempt++)
+                Thread.Sleep(20);
+            if (GetForegroundWindow() != hwnd) return Error("Cannot restore focus. Use Copy.");
+        }
+        for (int attempt = 0; attempt < 50 && GetForegroundWindow() == hwnd &&
+            (GetAsyncKeyState(16) < 0 || GetAsyncKeyState(17) < 0); attempt++)
             Thread.Sleep(20);
         if (!Same()) return Error("Selection changed. Use Copy or select again.");
         if (whole)

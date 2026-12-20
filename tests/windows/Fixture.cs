@@ -3,15 +3,19 @@ using System.Text.Json;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using System.Runtime.InteropServices;
 
 // Only the test executable has the Teams process name. Drive a disposable
 // WPF document with real UI Automation, keyboard input and clipboard APIs.
 class Fixture
 {
-    static JsonElement Call(object request)
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    static JsonElement Call(object request, Func<IntPtr, bool>? activate = null)
     {
         var reply = Bridge.Execute(JsonSerializer.SerializeToElement(request),
-            process => process.Id == Environment.ProcessId);
+            process => process.Id == Environment.ProcessId, activate);
         return JsonSerializer.SerializeToElement(reply);
     }
     static void Require(bool ok, string name)
@@ -20,18 +24,38 @@ class Fixture
         Console.WriteLine("Passed " + name);
     }
     [STAThread]
-    public static int Main()
+    public static int Main(string[] args)
     {
-        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return 2;
+        bool ci = Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true";
+        if (!ci && Array.IndexOf(args, "--interactive") < 0) return 2;
         var box = new TextBox { Text = "One draft here" };
         var window = new Window { Width = 480, Height = 180, Content = box, Topmost = true };
         var app = new Application();
+        var dialog = new Window { Width = 320, Height = 120, Topmost = true,
+            Content = new TextBox { Text = "Disposable result editor" } };
         var exit = 1;
         var worker = new Thread(() => {
             try {
                 Thread.Sleep(600);
                 void Ui(Action f) => window.Dispatcher.Invoke(f);
                 string Draft() => window.Dispatcher.Invoke(() => box.Text);
+                var sourceWindow = window.Dispatcher.Invoke(() => new WindowInteropHelper(window).Handle);
+                void OpenDialog()
+                {
+                    Ui(() => { dialog.Show(); dialog.Activate(); });
+                    var handle = dialog.Dispatcher.Invoke(() => new WindowInteropHelper(dialog).Handle);
+                    Require(GetForegroundWindow() == handle, "dialog took foreground from source");
+                }
+                bool ReturnAfterDeniedRequest(IntPtr target)
+                {
+                    if (target != sourceWindow) throw new Exception("Wrong activation target");
+                    Ui(() => {
+                        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+                        timer.Tick += (_, _) => { timer.Stop(); dialog.Hide(); window.Activate(); };
+                        timer.Start();
+                    });
+                    return false;
+                }
                 Ui(() => { window.Activate(); box.Focus(); box.Select(4,5); });
                 Thread.Sleep(200);
                 var probe = Call(new { op = "probe" });
@@ -41,11 +65,12 @@ class Fixture
                 var guard = anchor.GetProperty("id").GetString();
                 var selection = Call(new { op = "capture", guard });
                 Require(selection.GetProperty("text").GetString() == "draft", "toolbar selection");
-                System.Windows.Forms.Clipboard.SetText("backup");
+                if (ci) System.Windows.Forms.Clipboard.SetText("backup");
+                var priorClipboard = System.Windows.Forms.Clipboard.GetText();
                 var replace = Call(new { op = "replace", text = "message", instant = true });
                 if(replace.TryGetProperty("error",out var error)) Console.Error.WriteLine(error.GetString());
                 Require(!replace.TryGetProperty("error",out _) && Draft() == "One message here", "selection replacement");
-                Require(System.Windows.Forms.Clipboard.GetText() == "backup", "clipboard restored");
+                Require(System.Windows.Forms.Clipboard.GetText() == priorClipboard, "clipboard restored");
                 Ui(() => box.Select(2,0));
                 var caretCorner = Call(new { op = "probe" }).GetProperty("anchor").GetProperty("corner");
                 Require(caretCorner.GetRawText() == corner.GetRawText(), "stable toolbar with or without a selection");
@@ -55,8 +80,29 @@ class Fixture
                 Require(Call(new { op = "replace", text = "wrong", instant = true }).TryGetProperty("error",out _) && Draft()=="New draft","stale text rejected");
                 Ui(() => box.Select(3,0));
                 Call(new { op = "capture" });
-                Call(new { op = "replace", text = "Translation" });
+                OpenDialog();
+                var instant = Call(new { op = "replace", text = "wrong", instant = true },
+                    _ => throw new Exception("Instant replacement attempted activation"));
+                Require(instant.TryGetProperty("error", out _) && GetForegroundWindow() != sourceWindow &&
+                    Draft() == "New draft", "instant replacement leaves foreground alone");
+                var restored = Call(new { op = "replace", text = "Translation" }, ReturnAfterDeniedRequest);
+                Require(!restored.TryGetProperty("error", out _), "wait for foreground after denied request");
                 Require(Draft()=="Translation","whole draft replacement");
+                Ui(() => { box.Text = "One draft here"; box.Select(4, 5); });
+                Call(new { op = "capture" });
+                OpenDialog();
+                Call(new { op = "replace", text = "message" }, ReturnAfterDeniedRequest);
+                Require(Draft() == "One message here", "dialog replaces only original selection");
+                Ui(() => box.Select(4, 7));
+                Call(new { op = "capture" });
+                OpenDialog();
+                var absent = Call(new { op = "replace", text = "wrong" }, _ => false);
+                Require(absent.TryGetProperty("error", out _) && GetForegroundWindow() != sourceWindow &&
+                    Draft() == "One message here", "dialog refuses if source never regains foreground");
+                Ui(() => box.Select(0, 3));
+                var stale = Call(new { op = "replace", text = "wrong" }, ReturnAfterDeniedRequest);
+                Require(stale.TryGetProperty("error", out _) && Draft() == "One message here",
+                    "selection changed during dialog is refused");
                 Require(Call(new { op = "capture", guard }).TryGetProperty("error",out _),"expired toolbar guard");
                 exit = 0;
             } catch(Exception e) { Console.Error.WriteLine(e); }
