@@ -66,7 +66,11 @@ class Bridge
         if (hwnd == IntPtr.Zero || GetForegroundWindow() != hwnd || element == null) return false;
         var focus = AutomationElement.FocusedElement;
         if (focus == null || !Automation.Compare(element, focus) || !TrySelection(focus, out var current)) return false;
-        if (whole) return Empty(current) && EditableDraft()?.GetText(20001) == original;
+        if (whole)
+        {
+            if (EditableDraft()?.GetText(20001) != original) return false;
+            if (Empty(range)) return Empty(current);
+        }
         return range != null && current != null && range.Compare(current) && current.GetText(20001) == original;
     }
     static TextPatternRange? EditableDraft()
@@ -83,6 +87,36 @@ class Bridge
             element.TryGetCurrentPattern(ValuePattern.Pattern, out var value) &&
             !((ValuePattern)value).Current.IsReadOnly) return draft;
         return null;
+    }
+    static bool SelectWholeDraft()
+    {
+        var document = EditableDraft();
+        if (document == null || document.GetText(20001) != original) return false;
+        document.Select();
+        // WebView2 may still report the old caret just after Select returns.
+        TextPatternRange? selected = null;
+        for (int attempt = 0; attempt < 20; attempt++)
+        {
+            var focus = AutomationElement.FocusedElement;
+            if (GetForegroundWindow() != hwnd || focus == null || !Automation.Compare(element, focus) ||
+                !TrySelection(focus, out selected)) return false;
+            if (!Empty(selected)) break;
+            Thread.Sleep(15);
+        }
+        if (selected == null || selected.GetText(20001) != original) return false;
+        if (!selected.Compare(document))
+        {
+            // Teams can select one empty boundary beyond DocumentRange.End.
+            // Accept only the complete document with a textless, childless tail.
+            const TextPatternRangeEndpoint Start = TextPatternRangeEndpoint.Start, End = TextPatternRangeEndpoint.End;
+            if (selected.CompareEndpoints(Start, document, Start) != 0 ||
+                selected.CompareEndpoints(End, document, End) <= 0) return false;
+            var tail = selected.Clone();
+            tail.MoveEndpointByRange(Start, document, End);
+            if (tail.GetText(1).Length != 0 || tail.GetChildren().Length != 0) return false;
+        }
+        range = selected;
+        return true;
     }
     static bool Paste(string text)
     {
@@ -251,13 +285,7 @@ class Bridge
             (GetAsyncKeyState(16) < 0 || GetAsyncKeyState(17) < 0); attempt++)
             Thread.Sleep(20);
         if (!Same()) return Error("Selection changed. Use Copy or select again.");
-        if (whole)
-        {
-            range = EditableDraft();
-            if (range == null || range.GetText(20001) != original) return Error("Draft changed. Use Copy.");
-            range.Select();
-            whole = false;
-        }
+        if (whole && !SelectWholeDraft()) return Error("Draft changed. Use Copy.");
         string? text = request.GetProperty("text").GetString();
         if (string.IsNullOrEmpty(text) || !Paste(text)) return Error("Paste unavailable. Check the source and use Copy.");
         Clear();
