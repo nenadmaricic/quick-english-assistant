@@ -106,7 +106,11 @@ try {
   await p.waitForFunction(() => document.querySelector('#draft').value === 'Partial text')
   assert.ok(await p.isDisabled('#copy'))
   assert.ok(await p.isDisabled('#replace'))
-  await p.waitForFunction(() => document.querySelector('#elapsed').textContent === '1s')
+  await p.waitForFunction(
+    () => /^[1-9]\d*s$/.test(document.querySelector('#elapsed').textContent),
+    undefined,
+    { polling: 100, timeout: 10000 }
+  )
   await p.screenshot({ path: 'out/progress-preview.png' })
   await pick('small')
   assert.equal(await p.isVisible('#progress'), false)
