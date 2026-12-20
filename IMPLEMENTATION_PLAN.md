@@ -4,7 +4,7 @@
 
 The Electron editor, model picker, provider connections and both native helpers are implemented. The Mac helper uses Objective-C++ for AppKit and Accessibility. The Windows helper uses C# and ships with a self-contained .NET runtime for UI Automation. Both use the same TypeScript interface. These choices replace the initial C++ proposal below.
 
-The packaged Mac app launched and registered its shortcut. Windows x64 packaging succeeded on macOS and Windows, and the unpacked app launched on Windows. Windows CI verifies focus restoration, selection and whole-draft replacement in a disposable editor. Live provider checks and end-to-end replacement in desktop Teams and Notepad remain open. See the [README](./README.md) for setup and the test matrix.
+The packaged Mac app launched and registered its shortcut. Windows x64 packaging succeeded on macOS and Windows. The packaged Windows editor passed middle-selection and whole-draft replacement in desktop Teams and refused a changed selection. Windows CI covers delayed foreground restoration and clipboard policies. Live provider checks and Notepad replacement remain open. See the [README](./README.md) for setup and the test matrix.
 
 ## Original scope
 

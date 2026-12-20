@@ -102,7 +102,7 @@ If Windows packaging reports `unterminated string parsing line` from `makensis.c
 
 ### Build verification
 
-The packaged Mac app launched, registered the default shortcut and discovered the installed Claude CLI. On Windows x64, the installer was built locally and the unpacked app launched. Windows CI checks editor-to-source focus transitions for selected text and whole drafts. Live account approval and provider output quality still need validation. End-to-end Replace in desktop Teams and Notepad is tracked in [issue #13](https://github.com/nenadmaricic/quick-english-assistant/issues/13).
+The packaged Mac app launched, registered the default shortcut and discovered the installed Claude CLI. On Windows x64, the packaged editor replaced a middle selection and a whole unsent draft in desktop Teams. Changing the selection made Replace refuse and kept Copy available. All three checks preserved clipboard text and its history and cloud-sync settings. The test used Ctrl+Alt+J in a separate profile because Ctrl+Shift+E was already registered. Windows CI covers delayed and denied foreground transitions. Notepad still needs an end-to-end run on a desktop that can foreground its text field. Live provider checks also remain open. [Windows verification in issue #13](https://github.com/nenadmaricic/quick-english-assistant/issues/13)
 
 Before wider use, test TextEdit or Notepad, Teams, Outlook, Slack and Chrome on each available OS. Use unsent drafts. Check duplicate phrases in different fields, changed selection, permissions denied, clipboard changes, protected fields and Windows elevated targets. Verify that no message is sent. Test Latin and Cyrillic, mixed code, dates, links and negation. Record any applications requiring manual copy and paste.
 
