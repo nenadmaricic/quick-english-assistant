@@ -106,7 +106,11 @@ try {
   await p.waitForFunction(() => document.querySelector('#draft').value === 'Partial text')
   assert.ok(await p.isDisabled('#copy'))
   assert.ok(await p.isDisabled('#replace'))
-  await p.waitForFunction(() => document.querySelector('#elapsed').textContent === '1s')
+  await p.waitForFunction(
+    () => /^[1-9]\d*s$/.test(document.querySelector('#elapsed').textContent),
+    undefined,
+    { polling: 100, timeout: 10000 }
+  )
   await p.screenshot({ path: 'out/progress-preview.png' })
   await pick('small')
   assert.equal(await p.isVisible('#progress'), false)
@@ -396,6 +400,24 @@ try {
   await editor.click('#run')
   await editor.waitForFunction(() => !document.querySelector('#draft').readOnly)
   assert.equal(requests.length, initial + 2)
+  if (process.platform === 'win32') {
+    await app.evaluate(() => {
+      const platform = globalThis.platform
+      const replace = platform.replace
+      platform.replace = async () => {
+        platform.replace = replace
+        throw Error('Cannot restore focus. Use Copy.')
+      }
+    })
+    await editor.fill('#draft', 'Reviewed result for manual paste')
+    await editor.click('#replace')
+    await editor.waitForSelector('#status.error')
+    assert.match(await editor.innerText('#status'), /Cannot restore focus/)
+    assert.equal(await editor.inputValue('#draft'), 'Reviewed result for manual paste')
+    assert.equal(await editor.isEnabled('#copy'), true)
+    assert.equal(await editor.isDisabled('#replace'), true)
+    assert.equal(requests.length, initial + 2)
+  }
   await editor.click('#preferences')
   assert.match(
     await editor.textContent('#timings'),

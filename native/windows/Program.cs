@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -15,6 +16,7 @@ class Bridge
     struct WindowRect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out WindowRect rect);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint processId);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
@@ -35,6 +37,7 @@ class Bridge
     {
         [FieldOffset(0)] public uint type;
         [FieldOffset(8)] public ushort key;
+        [FieldOffset(10)] public ushort scan;
         [FieldOffset(12)] public uint flags;
         public Input(ushort code, bool up = false) { type = 1; key = code; flags = up ? 2u : 0u; }
     }
@@ -42,9 +45,10 @@ class Bridge
     static AutomationElement? element;
     static TextPatternRange? range;
     static bool whole;
+    static bool teamsComposer;
     static string original = "";
     static object Error(string reason) => new { error = reason };
-    static void Clear() { whole = false; hwnd = IntPtr.Zero; element = null; range = null; original = ""; }
+    static void Clear() { whole = teamsComposer = false; hwnd = IntPtr.Zero; element = null; range = null; original = ""; }
     // An editor can return either no ranges or a single caret for no selection.
     // Multiple ranges are a real selection and must never expand to the document.
     static bool TrySelection(AutomationElement? field, out TextPatternRange? selected)
@@ -64,7 +68,11 @@ class Bridge
         if (hwnd == IntPtr.Zero || GetForegroundWindow() != hwnd || element == null) return false;
         var focus = AutomationElement.FocusedElement;
         if (focus == null || !Automation.Compare(element, focus) || !TrySelection(focus, out var current)) return false;
-        if (whole) return Empty(current) && EditableDraft()?.GetText(20001) == original;
+        if (whole)
+        {
+            if (EditableDraft()?.GetText(20001) != original) return false;
+            if (Empty(range)) return Empty(current);
+        }
         return range != null && current != null && range.Compare(current) && current.GetText(20001) == original;
     }
     static TextPatternRange? EditableDraft()
@@ -82,6 +90,98 @@ class Bridge
             !((ValuePattern)value).Current.IsReadOnly) return draft;
         return null;
     }
+    static bool SameBoundary(TextPatternRange selected, TextPatternRange document, TextPatternRangeEndpoint endpoint)
+    {
+        int order = selected.CompareEndpoints(endpoint, document, endpoint);
+        if (order == 0) return true;
+        // WebView2 can map the same visible caret to either side of an empty
+        // accessibility boundary. Reject differences containing text or objects.
+        var gap = selected.Clone();
+        gap.MoveEndpointByRange(TextPatternRangeEndpoint.Start, order < 0 ? selected : document, endpoint);
+        gap.MoveEndpointByRange(TextPatternRangeEndpoint.End, order < 0 ? document : selected, endpoint);
+        return gap.GetText(1).Length == 0 && gap.GetChildren().Length == 0;
+    }
+    static bool ModifiersReleased() =>
+        GetAsyncKeyState(16) >= 0 && GetAsyncKeyState(17) >= 0 && GetAsyncKeyState(18) >= 0 &&
+        GetAsyncKeyState(91) >= 0 && GetAsyncKeyState(92) >= 0;
+
+    static bool ControlKey(ushort key)
+    {
+        if (!ModifiersReleased() || GetForegroundWindow() != hwnd) return false;
+        Input[] keys = { new(17), new(key), new(key, true), new(17, true) };
+        uint sent = SendInput(4, keys, Marshal.SizeOf<Input>());
+        if (sent > 0 && sent < 4) SendInput(2, new Input[] { new(key, true), new(17, true) }, Marshal.SizeOf<Input>());
+        return sent == 4;
+    }
+    static bool WaitForWholeSelection()
+    {
+        // Selection and document ranges are live. A nonempty intermediate
+        // selection does not mean the editor has finished applying Select().
+        var timer = Stopwatch.StartNew();
+        do
+        {
+            var focus = AutomationElement.FocusedElement;
+            if (GetForegroundWindow() != hwnd || focus == null || !Automation.Compare(element, focus) ||
+                !TrySelection(focus, out var selected)) return false;
+            var document = EditableDraft();
+            if (document == null || document.GetText(20001) != original) return false;
+            if (selected != null && selected.GetText(20001) == original &&
+                SameBoundary(selected, document, TextPatternRangeEndpoint.Start) &&
+                SameBoundary(selected, document, TextPatternRangeEndpoint.End))
+            {
+                range = selected;
+                return true;
+            }
+            Thread.Sleep(15);
+        } while (timer.ElapsedMilliseconds < 750);
+        return false;
+    }
+    static bool SelectWholeDraft()
+    {
+        var document = EditableDraft();
+        if (document == null || document.GetText(20001) != original) return false;
+        document.Select();
+        if (WaitForWholeSelection()) return true;
+        // Teams can retain a caret even after UIA Select returns. Re-enter the
+        // unchanged composer through its own editing commands. A user selection
+        // or a different target invalidates the captured caret.
+        if (!teamsComposer || !Same() || !ControlKey(0x23)) return false; // Ctrl+End
+        var timer = Stopwatch.StartNew();
+        do
+        {
+            if (!Same()) return false;
+            var currentDocument = EditableDraft();
+            if (currentDocument != null && TrySelection(element, out var caret) && caret != null &&
+                Empty(caret) && SameBoundary(caret, currentDocument, TextPatternRangeEndpoint.End))
+                return Same() && ControlKey(0x41) && WaitForWholeSelection(); // Ctrl+A
+            Thread.Sleep(15);
+        } while (timer.ElapsedMilliseconds < 300);
+        return false;
+    }
+    static bool EnterWholeLine(string text)
+    {
+        // VK_PACKET supplies literal UTF-16. Only use it for a single line:
+        // control characters and line breaks must never become Teams shortcuts.
+        if (!teamsComposer || !whole || text.Length > 20000 ||
+            Array.Exists(text.ToCharArray(), c => char.IsControl(c) || c is '\u2028' or '\u2029')) return false;
+        var keys = new Input[text.Length * 2];
+        for (int i = 0; i < text.Length; i++)
+        {
+            keys[2 * i] = new Input { type = 1, scan = text[i], flags = 4 };
+            keys[2 * i + 1] = new Input { type = 1, scan = text[i], flags = 6 };
+        }
+        if (!Same() || !ModifiersReleased() || GetForegroundWindow() != hwnd) return false;
+        uint sent = SendInput((uint)keys.Length, keys, Marshal.SizeOf<Input>());
+        if (sent == 0) return false;
+        var timer = Stopwatch.StartNew();
+        do
+        {
+            if (GetForegroundWindow() != hwnd || !Automation.Compare(element, AutomationElement.FocusedElement)) break;
+            if (EditableDraft()?.GetText(20001) == text) return true;
+            Thread.Sleep(20);
+        } while (timer.ElapsedMilliseconds < 800);
+        return false;
+    }
     static bool Paste(string text)
     {
         static bool Refuse(string reason)
@@ -91,14 +191,33 @@ class Bridge
         }
         var before = GetClipboardSequenceNumber();
         var backup = new DataObject();
+        var replacement = new DataObject();
+        replacement.SetText(text, TextDataFormat.UnicodeText);
         var old = Clipboard.GetDataObject();
         bool empty = true;
-        if (old != null) foreach (var name in old.GetFormats(false))
+        var formats = old?.GetFormats(false) ?? Array.Empty<string>();
+        // An image or file clipboard must survive Replace without rendering or
+        // serializing it. Teams accepts literal input for a verified whole line.
+        if (Array.Exists(formats, name => name != "Locale" && name != "OEMText" &&
+            name != "CanIncludeInClipboardHistory" && name != "CanUploadToCloudClipboard" &&
+            name != "Text" && name != "UnicodeText" && name != DataFormats.StringFormat &&
+            name != "HTML Format" && name != "Rich Text")) return EnterWholeLine(text);
+        if (old != null) foreach (var name in formats)
             {
                 if (name == "Locale" || name == "OEMText") continue;
+                // Windows and clipboard managers can attach these DWORD policies
+                // to plain text. Keep them on the temporary paste and the backup.
+                if (name == "CanIncludeInClipboardHistory" || name == "CanUploadToCloudClipboard")
+                {
+                    if (old.GetData(name, false) is not MemoryStream { Length: 4 } policy)
+                        return Refuse("unsupported clipboard policy");
+                    var bytes = policy.ToArray();
+                    backup.SetData(name, false, new MemoryStream(bytes));
+                    replacement.SetData(name, false, new MemoryStream(bytes));
+                    empty = false;
+                    continue;
+                }
                 // WinForms plain text can advertise System.String alongside UnicodeText.
-                if (name != "Text" && name != "UnicodeText" && name != DataFormats.StringFormat &&
-                    name != "HTML Format" && name != "Rich Text") return Refuse("unsupported clipboard format");
                 if (old.GetData(name, false) is not string value) return Refuse("non-text data");
                 backup.SetData(name, false, value);
                 empty = false;
@@ -106,7 +225,7 @@ class Bridge
         if (old != null && empty && old.GetFormats(false).Length > 0) return Refuse("cannot preserve clipboard");
         if (!Same()) return Refuse("target changed");
         if (before != GetClipboardSequenceNumber()) return Refuse("clipboard changed");
-        Clipboard.SetText(text, TextDataFormat.UnicodeText);
+        Clipboard.SetDataObject(replacement, true);
         var owned = GetClipboardSequenceNumber();
         try
         {
@@ -181,7 +300,7 @@ class Bridge
         return new { anchor = new { id = anchorId, x = rect.X, y = rect.Y,
             width = rect.Width, height = rect.Height, corner } };
     }
-    internal static object Execute(JsonElement request, Func<Process, bool> allowed)
+    internal static object Execute(JsonElement request, Func<Process, bool> allowed, Func<IntPtr, bool>? activate = null)
     {
         string? op = request.GetProperty("op").GetString();
         bool instant = request.TryGetProperty("instant", out var mode) && mode.GetBoolean();
@@ -216,30 +335,46 @@ class Bridge
                 return Error("Focus or selection changed. Choose the action again.");
             if (instant && EditableDraft() == null) return Error("Focus an editable Teams draft.");
             whole = Empty(range);
+            teamsComposer = ToolbarAllowed(process.ProcessName) && element?.Current.ControlType == ControlType.Edit &&
+                element.Current.AutomationId.StartsWith("new-message-", StringComparison.Ordinal);
             original = (whole ? EditableDraft() : range)?.GetText(20001) ?? "";
             if (original.Length == 0) return Error("Select text or open an editable draft.");
             return new { text = original, source = process.ProcessName, whole, replace = Same() };
         }
-        if (op != "replace" || hwnd == IntPtr.Zero || (instant ? GetForegroundWindow() != hwnd : !SetForegroundWindow(hwnd))) return Error("Cannot restore focus. Use Copy.");
-        for (int attempt = 0; attempt < 50 &&
-            (GetForegroundWindow() != hwnd || GetAsyncKeyState(16) < 0 || GetAsyncKeyState(17) < 0); attempt++)
+        if (op != "replace" || hwnd == IntPtr.Zero) return Error("Cannot restore focus. Use Copy.");
+        if (GetForegroundWindow() != hwnd)
+        {
+            if (instant) return Error("Cannot restore focus. Use Copy.");
+            // Hiding Electron can return focus asynchronously even if Windows
+            // denies this helper's activation request. Observe the actual HWND.
+            (activate ?? SetForegroundWindow)(hwnd);
+            for (int attempt = 0; attempt < 50 && GetForegroundWindow() != hwnd; attempt++)
+                Thread.Sleep(20);
+            if (GetForegroundWindow() != hwnd) return Error("Cannot restore focus. Use Copy.");
+        }
+        for (int attempt = 0; attempt < 50 && GetForegroundWindow() == hwnd &&
+            (GetAsyncKeyState(16) < 0 || GetAsyncKeyState(17) < 0); attempt++)
             Thread.Sleep(20);
         if (!Same()) return Error("Selection changed. Use Copy or select again.");
-        if (whole)
-        {
-            range = EditableDraft();
-            if (range == null || range.GetText(20001) != original) return Error("Draft changed. Use Copy.");
-            range.Select();
-            whole = false;
-        }
+        if (whole && !SelectWholeDraft()) return Error("Couldn't verify the whole draft selection. Use Copy.");
         string? text = request.GetProperty("text").GetString();
         if (string.IsNullOrEmpty(text) || !Paste(text)) return Error("Paste unavailable. Check the source and use Copy.");
         Clear();
         return new { };
     }
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
+        if (args.Length > 0)
+        {
+            GetWindowThreadProcessId(GetForegroundWindow(), out int foregroundPid);
+            bool granted = args.Length == 3 && args[0] == "--allow-foreground" &&
+                uint.TryParse(args[1], out uint bridgePid) && bridgePid is > 0 and < uint.MaxValue &&
+                int.TryParse(args[2], out int editorPid) && foregroundPid == editorPid &&
+                AllowSetForegroundWindow(bridgePid);
+            Environment.ExitCode = granted ? 0 : 1;
+            return;
+        }
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
         while (Console.ReadLine() is string line)
         {
