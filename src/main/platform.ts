@@ -1,4 +1,5 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
@@ -111,6 +112,21 @@ export class Platform {
     if (!this.target || id !== this.target) throw Error('Selection expired. Use Copy.')
     this.target = undefined
     try {
+      const child = this.process
+      if (process.platform === 'win32' && !instant && child?.pid) {
+        // Only a foreground-eligible process can grant this permission. Start
+        // this short-lived child while Electron still owns the editor window.
+        try {
+          await promisify(execFile)(
+            join(this.root, 'windows/Bridge.exe'),
+            ['--allow-foreground', String(child.pid), String(process.pid)],
+            { windowsHide: true, timeout: 2000 }
+          )
+        } catch {
+          throw Error('Cannot restore focus. Use Copy.')
+        }
+        if (this.process !== child) throw Error('Selection expired. Use Copy.')
+      }
       await this.command('replace', text, undefined, instant)
     } finally {
       this.clear()

@@ -15,6 +15,7 @@ class Bridge
     struct WindowRect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out WindowRect rect);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint processId);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
@@ -248,8 +249,18 @@ class Bridge
         return new { };
     }
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
+        if (args.Length > 0)
+        {
+            GetWindowThreadProcessId(GetForegroundWindow(), out int foregroundPid);
+            bool granted = args.Length == 3 && args[0] == "--allow-foreground" &&
+                uint.TryParse(args[1], out uint bridgePid) && bridgePid is > 0 and < uint.MaxValue &&
+                int.TryParse(args[2], out int editorPid) && foregroundPid == editorPid &&
+                AllowSetForegroundWindow(bridgePid);
+            Environment.ExitCode = granted ? 0 : 1;
+            return;
+        }
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
         while (Console.ReadLine() is string line)
         {

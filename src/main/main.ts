@@ -448,7 +448,9 @@ async function invoke(name: string, a: any, b: any) {
       check(b)
       stop()
       busy = true
-      win.hide()
+      // On Windows the helper requests the source window while its parent
+      // still owns the foreground. Hiding first can activate an unrelated app.
+      if (mac) win.hide()
       try {
         await platform.replace(a, b)
       } catch (e) {
