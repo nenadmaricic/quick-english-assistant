@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -92,11 +93,25 @@ class Bridge
         }
         var before = GetClipboardSequenceNumber();
         var backup = new DataObject();
+        var replacement = new DataObject();
+        replacement.SetText(text, TextDataFormat.UnicodeText);
         var old = Clipboard.GetDataObject();
         bool empty = true;
         if (old != null) foreach (var name in old.GetFormats(false))
             {
                 if (name == "Locale" || name == "OEMText") continue;
+                // Windows and clipboard managers can attach these DWORD policies
+                // to plain text. Keep them on the temporary paste and the backup.
+                if (name == "CanIncludeInClipboardHistory" || name == "CanUploadToCloudClipboard")
+                {
+                    if (old.GetData(name, false) is not MemoryStream { Length: 4 } policy)
+                        return Refuse("unsupported clipboard policy");
+                    var bytes = policy.ToArray();
+                    backup.SetData(name, false, new MemoryStream(bytes));
+                    replacement.SetData(name, false, new MemoryStream(bytes));
+                    empty = false;
+                    continue;
+                }
                 // WinForms plain text can advertise System.String alongside UnicodeText.
                 if (name != "Text" && name != "UnicodeText" && name != DataFormats.StringFormat &&
                     name != "HTML Format" && name != "Rich Text") return Refuse("unsupported clipboard format");
@@ -107,7 +122,7 @@ class Bridge
         if (old != null && empty && old.GetFormats(false).Length > 0) return Refuse("cannot preserve clipboard");
         if (!Same()) return Refuse("target changed");
         if (before != GetClipboardSequenceNumber()) return Refuse("clipboard changed");
-        Clipboard.SetText(text, TextDataFormat.UnicodeText);
+        Clipboard.SetDataObject(replacement, true);
         var owned = GetClipboardSequenceNumber();
         try
         {

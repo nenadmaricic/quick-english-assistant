@@ -11,6 +11,14 @@ using System.Runtime.InteropServices;
 // WPF document with real UI Automation, keyboard input and clipboard APIs.
 class Fixture
 {
+    static readonly string[] clipboardPolicies = { "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard" };
+    static bool ClipboardPoliciesPreserved()
+    {
+        var data = System.Windows.Forms.Clipboard.GetDataObject();
+        return Array.TrueForAll(clipboardPolicies, policy =>
+            data?.GetData(policy, false) is System.IO.MemoryStream { Length: 4 } bytes &&
+            BitConverter.ToInt32(bytes.ToArray()) == 0);
+    }
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     static JsonElement Call(object request, Func<IntPtr, bool>? activate = null)
     {
@@ -29,6 +37,8 @@ class Fixture
         bool ci = Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true";
         if (!ci && Array.IndexOf(args, "--interactive") < 0) return 2;
         var box = new TextBox { Text = "One draft here" };
+        bool policiesDuringPaste = false;
+        if (ci) DataObject.AddPastingHandler(box, (_, _) => policiesDuringPaste = ClipboardPoliciesPreserved());
         var window = new Window { Width = 480, Height = 180, Content = box, Topmost = true };
         var app = new Application();
         var dialog = new Window { Width = 320, Height = 120, Topmost = true,
@@ -65,12 +75,24 @@ class Fixture
                 var guard = anchor.GetProperty("id").GetString();
                 var selection = Call(new { op = "capture", guard });
                 Require(selection.GetProperty("text").GetString() == "draft", "toolbar selection");
-                if (ci) System.Windows.Forms.Clipboard.SetText("backup");
+                if (ci)
+                {
+                    var clipboard = new System.Windows.Forms.DataObject();
+                    clipboard.SetText("backup");
+                    foreach (var policy in clipboardPolicies)
+                        clipboard.SetData(policy, false, new System.IO.MemoryStream(BitConverter.GetBytes(0)));
+                    System.Windows.Forms.Clipboard.SetDataObject(clipboard, true);
+                }
                 var priorClipboard = System.Windows.Forms.Clipboard.GetText();
                 var replace = Call(new { op = "replace", text = "message", instant = true });
                 if(replace.TryGetProperty("error",out var error)) Console.Error.WriteLine(error.GetString());
                 Require(!replace.TryGetProperty("error",out _) && Draft() == "One message here", "selection replacement");
                 Require(System.Windows.Forms.Clipboard.GetText() == priorClipboard, "clipboard restored");
+                if (ci)
+                {
+                    Require(policiesDuringPaste, "clipboard privacy policies on temporary text");
+                    Require(ClipboardPoliciesPreserved(), "clipboard privacy policies restored");
+                }
                 Ui(() => box.Select(2,0));
                 var caretCorner = Call(new { op = "probe" }).GetProperty("anchor").GetProperty("corner");
                 Require(caretCorner.GetRawText() == corner.GetRawText(), "stable toolbar with or without a selection");
